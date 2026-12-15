@@ -6,7 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'supabase_wallet_service.dart';
 
 const String kSupabaseUrl = 'https://bdbdimphbrsezftindck.supabase.co';
-const String kSupabaseAnonKey = 'ضع_هنا_مفتاح_ANON_KEY_من_إعدادات_المشروع';
+const String kSupabaseAnonKey = 'sb_publishable_Zik6vfMWUdxgdws1wrshjg_GeiJiqcq';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -362,7 +362,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         });
       }
     } catch (_) {
-      // يعمل محلياً إذا لم يتم ضبط مفتاح Supabase بعد
+      // يعمل محلياً إذا لم تتوفر الجداول بعد
     }
   }
 
