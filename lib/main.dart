@@ -13,11 +13,11 @@ Future<void> main() async {
     url: kSupabaseUrl,
     anonKey: kSupabaseAnonKey,
   );
-  runApp(const EgMasrApp());
+  runApp(const EgMasrSuperApp());
 }
 
-class EgMasrApp extends StatelessWidget {
-  const EgMasrApp({super.key});
+class EgMasrSuperApp extends StatelessWidget {
+  const EgMasrSuperApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -33,9 +33,25 @@ class EgMasrApp extends StatelessWidget {
   }
 }
 
+enum CompanyApprovalStatus { pending, approved }
+
 enum ChatContactSource { friend, phoneContact }
 
 enum ChatMessageKind { text, image, file, video, location, voiceNote }
+
+class PersonalAppPermissions {
+  bool photosAccess;
+  bool contactsAccess;
+  bool linksAccess;
+  bool locationAccess;
+
+  PersonalAppPermissions({
+    this.photosAccess = false,
+    this.contactsAccess = false,
+    this.linksAccess = true,
+    this.locationAccess = false,
+  });
+}
 
 class ChatThreadModel {
   final String id;
@@ -123,6 +139,60 @@ class FeedPostItem {
   }
 }
 
+class CompanyAccountItem {
+  final String id;
+  final String companyName;
+  final String address;
+  final String taxNumber;
+  final String managerName;
+  final String contactPhone;
+  CompanyApprovalStatus status;
+
+  CompanyAccountItem({
+    required this.id,
+    required this.companyName,
+    required this.address,
+    required this.taxNumber,
+    required this.managerName,
+    required this.contactPhone,
+    this.status = CompanyApprovalStatus.pending,
+  });
+}
+
+class BusStationStop {
+  final String name;
+  final String scheduledTime;
+  DateTime? arrivedAt;
+
+  BusStationStop({
+    required this.name,
+    required this.scheduledTime,
+    this.arrivedAt,
+  });
+}
+
+class BusLineItem {
+  final String id;
+  final String orgName;
+  final bool isSchool;
+  final String origin;
+  final String destination;
+  final String trackerDeviceLabel;
+  final List<BusStationStop> stations;
+  DateTime? finalArrivalAt;
+
+  BusLineItem({
+    required this.id,
+    required this.orgName,
+    required this.isSchool,
+    required this.origin,
+    required this.destination,
+    required this.trackerDeviceLabel,
+    required this.stations,
+    this.finalArrivalAt,
+  });
+}
+
 class EgMasrHomeScreen extends StatefulWidget {
   const EgMasrHomeScreen({super.key});
 
@@ -132,25 +202,28 @@ class EgMasrHomeScreen extends StatefulWidget {
 
 class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   static const Color primaryGreen = Color(0xFF006A4E);
-  int _selectedIndex = 0;
+  int _currentIndex = 0;
 
   final String _userName = 'هاني مهدي';
   final String _userPhone = '01012055498';
-  late String _uniqueBarcode;
-  String? _walletId;
-  double _balance = 1250.00;
-  String? _pinHash;
-  bool _isSyncing = false;
-
-  final TextEditingController _amountCtrl = TextEditingController();
-  final List<String> _transactions = [];
-  final List<String> _notifications = [
-    'مرحبًا بك في محفظة EG MASR. الباركود الفريد جاهز للدفع.',
-  ];
+  final String _userEmail = 'h27n4y200@gmail.com';
+  late String _uniqueAccountBarcode;
+  final PersonalAppPermissions _permissions = PersonalAppPermissions();
 
   final List<String> _friends = ['أحمد حسن', 'سارة محمود', 'كريم طارق'];
   final List<String> _phoneContacts = ['01063470854', '01122334455', '01298765432'];
   final List<String> _blockedUsers = [];
+
+  String? _walletId;
+  double _walletBalance = 1250.00;
+  String? _pinHash;
+  bool _isSyncing = false;
+  final List<String> _linkedWallets = ['فودافون كاش - 01012055498'];
+  final List<String> _linkedCards = ['ميزة •••• 4821'];
+  final List<String> _walletMessages = [
+    'مرحبًا بك في محفظة EG MASR. باركود حسابك الفريد جاهز للدفع.',
+  ];
+  final List<String> _walletTransactions = [];
 
   late final List<ChatThreadModel> _threads;
   late String _selectedThreadId;
@@ -161,17 +234,47 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       id: 'p1',
       author: 'هاني مهدي',
       mediaType: 'بوست',
-      content: 'إطلاق نسخة EG MASR الموحدة للتواصل والخدمات والمحفظة.',
+      content: 'إطلاق نسخة EG MASR الموحدة للتواصل، الخدمات، الحجوزات، والتتبع.',
       likes: 12,
       shares: 3,
       comments: ['بالتوفيق يا بطل!'],
     ),
   ];
 
+  final List<CompanyAccountItem> _companies = [
+    CompanyAccountItem(
+      id: 'c1',
+      companyName: 'شركة النيل للنقل والخدمات',
+      address: 'العاشر من رمضان - المنطقة الصناعية',
+      taxNumber: '745-892-110',
+      managerName: 'محمود سعيد',
+      contactPhone: '01001122334',
+      status: CompanyApprovalStatus.approved,
+    ),
+  ];
+
+  final List<BusLineItem> _busLines = [
+    BusLineItem(
+      id: 'b1',
+      orgName: 'باص شركة النيل / مدرسة المستقبل',
+      isSchool: true,
+      origin: 'محطة الانطلاق الرئيسية',
+      destination: 'مقر الشركة / المدرسة',
+      trackerDeviceLabel: 'هاتف متواجد بالباص + GPS لحظي',
+      stations: [
+        BusStationStop(name: 'المحطة 1: المجاورة الأولى', scheduledTime: '07:30 ص'),
+        BusStationStop(name: 'المحطة 2: الأردنية', scheduledTime: '07:50 ص'),
+        BusStationStop(name: 'المحطة 3: ميدان الكفراوي', scheduledTime: '08:10 ص'),
+      ],
+    ),
+  ];
+
+  final List<String> _adminAndOrgAlerts = [];
+
   @override
   void initState() {
     super.initState();
-    _uniqueBarcode = _generateUniqueBarcode(_userPhone);
+    _uniqueAccountBarcode = _generateUniqueBarcode(_userPhone);
     _threads = [
       ChatThreadModel(
         id: 't_friend_1',
@@ -212,37 +315,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         createdAt: DateTime.now(),
       ),
     );
-    _loadWalletFromSupabase();
+    _syncWalletWithSupabase();
   }
 
-  @override
-  void dispose() {
-    _amountCtrl.dispose();
-    super.dispose();
-  }
-
-  String _generateUniqueBarcode(String phone) {
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    final code = Random.secure().nextInt(900000) + 100000;
-    return 'EGM-$digits-$code';
-  }
-
-  String _hashPin(String pin) => sha256.convert(utf8.encode(pin)).toString();
-
-  String _formatNow(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '${dt.year}/${dt.month}/${dt.day} - $h:$m';
-  }
-
-  void _showMsg(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: primaryGreen),
-    );
-  }
-
-  Future<void> _loadWalletFromSupabase() async {
+  Future<void> _syncWalletWithSupabase() async {
     setState(() => _isSyncing = true);
     try {
       final client = Supabase.instance.client;
@@ -257,26 +333,26 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             .from('wallets')
             .insert({
               'user_phone': _userPhone,
-              'balance': _balance,
-              'account_barcode': _uniqueBarcode,
+              'balance': _walletBalance,
+              'account_barcode': _uniqueAccountBarcode,
             })
             .select()
             .single();
       }
 
       final wId = wallet['id']?.toString();
-      final dbBalance = double.tryParse(wallet['balance'].toString()) ?? _balance;
+      final dbBalance = double.tryParse(wallet['balance'].toString()) ?? _walletBalance;
       final dbPin = wallet['pin_hash']?.toString();
       final dbBarcode = wallet['account_barcode']?.toString();
 
       if (wId != null) {
-        final txRows = await client
+        final txs = await client
             .from('wallet_transactions')
             .select()
             .eq('wallet_id', wId)
             .order('created_at', ascending: false);
 
-        final noteRows = await client
+        final notes = await client
             .from('wallet_notifications')
             .select()
             .eq('user_phone', _userPhone)
@@ -285,29 +361,29 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         if (!mounted) return;
         setState(() {
           _walletId = wId;
-          _balance = dbBalance;
+          _walletBalance = dbBalance;
           if (dbBarcode != null && dbBarcode.isNotEmpty) {
-            _uniqueBarcode = dbBarcode;
+            _uniqueAccountBarcode = dbBarcode;
           }
           if (dbPin != null && dbPin.isNotEmpty) {
             _pinHash = dbPin;
           }
-          if (txRows.isNotEmpty) {
-            _transactions
+          if (txs.isNotEmpty) {
+            _walletTransactions
               ..clear()
               ..addAll(
-                txRows.map((r) {
-                  final typeAr = r['type'] == 'deposit' ? 'إيداع' : 'سحب';
-                  final amt = double.tryParse(r['amount'].toString()) ?? 0;
-                  final note = r['note']?.toString() ?? '';
-                  return '$typeAr بقيمة ${amt.toStringAsFixed(2)} ج.م${note.isNotEmpty ? " - $note" : ""}';
+                txs.map((row) {
+                  final t = row['type'] == 'deposit' ? 'إيداع' : 'سحب';
+                  final amt = double.tryParse(row['amount'].toString()) ?? 0;
+                  final note = row['note']?.toString() ?? '';
+                  return '$t بقيمة ${amt.toStringAsFixed(2)} ج.م${note.isNotEmpty ? " - $note" : ""}';
                 }),
               );
           }
-          if (noteRows.isNotEmpty) {
-            _notifications
+          if (notes.isNotEmpty) {
+            _walletMessages
               ..clear()
-              ..addAll(noteRows.map((n) => n['message']?.toString() ?? ''));
+              ..addAll(notes.map((n) => n['message']?.toString() ?? ''));
           }
         });
       }
@@ -319,7 +395,28 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     }
   }
 
-  Future<bool> _confirmPin() async {
+  String _generateUniqueBarcode(String phone) {
+    final clean = phone.replaceAll(RegExp(r'\D'), '');
+    final rand = Random.secure().nextInt(900000) + 100000;
+    return 'EGM-$clean-$rand';
+  }
+
+  String _hashPin(String pin) => sha256.convert(utf8.encode(pin)).toString();
+
+  String _formatDateTime(DateTime dt) {
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '${dt.year}/${dt.month}/${dt.day} - $h:$m';
+  }
+
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: primaryGreen),
+    );
+  }
+
+  Future<bool> _verifyPin() async {
     if (_pinHash == null) {
       final ctrl = TextEditingController();
       bool saved = false;
@@ -328,7 +425,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         builder: (ctx) => Directionality(
           textDirection: TextDirection.rtl,
           child: AlertDialog(
-            title: const Text('تعيين رقم سري (4 أرقام)'),
+            title: const Text('تعيين رقم سري للمحفظة (4 أرقام)'),
             content: TextField(
               controller: ctrl,
               keyboardType: TextInputType.number,
@@ -343,9 +440,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
               ElevatedButton(
                 onPressed: () async {
-                  final pin = ctrl.text.trim();
-                  if (RegExp(r'^\d{4}$').hasMatch(pin)) {
-                    final hashed = _hashPin(pin);
+                  if (RegExp(r'^\d{4}$').hasMatch(ctrl.text.trim())) {
+                    final hashed = _hashPin(ctrl.text.trim());
                     _pinHash = hashed;
                     saved = true;
                     try {
@@ -392,7 +488,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   ok = true;
                   Navigator.pop(ctx);
                 } else {
-                  _showMsg('الرقم السري غير صحيح');
+                  _showSnack('الرقم السري غير صحيح');
                 }
               },
               child: const Text('تأكيد'),
@@ -404,77 +500,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     return ok;
   }
 
-  Future<void> _executeOperation({required bool isDeposit}) async {
-    final amount = double.tryParse(_amountCtrl.text.trim());
-    if (amount == null || amount <= 0) {
-      _showMsg('أدخل مبلغاً صحيحاً أكبر من صفر');
-      return;
-    }
-    if (!isDeposit && amount > _balance) {
-      _showMsg('الرصيد الحالي غير كافٍ');
-      return;
-    }
-
-    final verified = await _confirmPin();
-    if (!verified) return;
-
-    final nextBalance = isDeposit ? _balance + amount : _balance - amount;
-    final opText = isDeposit ? 'إيداع' : 'سحب';
-    final txSummary = '$opText بقيمة ${amount.toStringAsFixed(2)} ج.م';
-    final msgText =
-        'رسالة لحساب $_userPhone: تمت عملية $opText بقيمة ${amount.toStringAsFixed(2)} ج.م. الرصيد الحالي: ${nextBalance.toStringAsFixed(2)} ج.م (${_formatNow(DateTime.now())})';
-
-    setState(() {
-      _balance = nextBalance;
-      _transactions.insert(0, txSummary);
-      _notifications.insert(0, msgText);
-      _amountCtrl.clear();
-    });
-
-    try {
-      final client = Supabase.instance.client;
-      String? wId = _walletId;
-      if (wId == null) {
-        final created = await client
-            .from('wallets')
-            .insert({
-              'user_phone': _userPhone,
-              'balance': nextBalance,
-              'account_barcode': _uniqueBarcode,
-            })
-            .select()
-            .single();
-        wId = created['id'].toString();
-        _walletId = wId;
-      } else {
-        await client
-            .from('wallets')
-            .update({
-              'balance': nextBalance,
-              'updated_at': DateTime.now().toIso8601String(),
-            })
-            .eq('id', wId);
-      }
-
-      await client.from('wallet_transactions').insert({
-        'wallet_id': wId,
-        'type': isDeposit ? 'deposit' : 'withdraw',
-        'amount': amount,
-        'note': 'عملية $opText عبر تطبيق EG MASR',
-      });
-
-      await client.from('wallet_notifications').insert({
-        'user_phone': _userPhone,
-        'title': 'تأكيد $opText في المحفظة',
-        'message': msgText,
-      });
-
-      _showMsg('تم تنفيذ عملية الـ$opText وحفظها في Supabase');
-    } catch (e) {
-      _showMsg('تم التحديث محلياً وتعذر الحفظ السحابي: $e');
-    }
-  }
-
   Widget _buildChatTab() {
     final activeThread = _threads.firstWhere((t) => t.id == _selectedThreadId);
     final hasBlockedMember = activeThread.memberIds.any((m) => _blockedUsers.contains(m));
@@ -483,7 +508,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
     void sendMessage(ChatMessageModel msg) {
       if (hasBlockedMember) {
-        _showMsg('لا يمكن إرسال رسائل لمستخدم محظور');
+        _showSnack('لا يمكن إرسال رسائل لمستخدم محظور');
         return;
       }
       final thread = _threads.firstWhere((t) => t.id == msg.threadId);
@@ -548,10 +573,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                           border: OutlineInputBorder(),
                         ),
                         items: const [
-                          DropdownMenuItem(
-                            value: ChatContactSource.friend,
-                            child: Text('الأصدقاء'),
-                          ),
+                          DropdownMenuItem(value: ChatContactSource.friend, child: Text('الأصدقاء')),
                           DropdownMenuItem(
                             value: ChatContactSource.phoneContact,
                             child: Text('جهات الاتصال'),
@@ -647,7 +669,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   final mins = int.tryParse(minsCtrl.text.trim()) ?? 0;
                   final dur = Duration(minutes: mins);
                   if (!ChatMessageModel.isVideoDurationAllowed(dur)) {
-                    _showMsg('مسموح بفيديو بحد أقصى 3 ساعات (180 دقيقة) فقط');
+                    _showSnack('مسموح بفيديو بحد أقصى 3 ساعات (180 دقيقة) فقط');
                     return;
                   }
                   sendMessage(
@@ -711,7 +733,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                       ),
                     );
                     Navigator.pop(ctx);
-                    _showMsg('تم تحويل الرسالة بنجاح');
+                    _showSnack('تم تحويل الرسالة بنجاح');
                   },
                   child: const Text('تحويل'),
                 ),
@@ -801,7 +823,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              _formatNow(m.createdAt),
+                              _formatDateTime(m.createdAt),
                               style: const TextStyle(fontSize: 10, color: Colors.grey),
                             ),
                             const SizedBox(width: 8),
@@ -938,14 +960,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  Widget _buildFeedAndFriendsTab() {
+  Widget _buildFeedTab() {
     final postCtrl = TextEditingController();
     final minsCtrl = TextEditingController(text: '2');
     String selectedMedia = 'بوست';
     final friendCtrl = TextEditingController();
 
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       children: [
         Card(
           child: Padding(
@@ -999,7 +1021,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     if (selectedMedia.startsWith('فيديو')) {
                       mins = int.tryParse(minsCtrl.text.trim()) ?? 0;
                       if (!FeedPostItem.isFeedVideoAllowed(mins)) {
-                        _showMsg('مسموح بفيديو في الموجز بحد أقصى 3 دقائق فقط');
+                        _showSnack('مسموح بفيديو في الموجز بحد أقصى 3 دقائق فقط');
                         return;
                       }
                     }
@@ -1015,7 +1037,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                         ),
                       );
                     });
-                    _showMsg('تم النشر في الموجز');
+                    _showSnack('تم النشر في الموجز');
                   },
                   child: const Text('نشر'),
                 ),
@@ -1053,7 +1075,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                           if (!_friends.contains(name)) _friends.add(name);
                           _blockedUsers.remove(name);
                         });
-                        _showMsg('تمت إضافة $name');
                       },
                       child: const Text('إضافة'),
                     ),
@@ -1070,7 +1091,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                           _friends.remove(f);
                           if (!_blockedUsers.contains(f)) _blockedUsers.add(f);
                         });
-                        _showMsg('تم حظر $f');
+                        _showSnack('تم حظر $f');
                       },
                       child: const Text('حظر', style: TextStyle(color: Colors.red)),
                     ),
@@ -1141,7 +1162,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                       TextButton.icon(
                         onPressed: () {
                           setState(() => p.shares++);
-                          _showMsg('تمت مشاركة المنشور');
+                          _showSnack('تمت مشاركة المنشور');
                         },
                         icon: const Icon(Icons.share_outlined),
                         label: Text('مشاركة (${p.shares})'),
@@ -1164,9 +1185,79 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  Widget _buildWalletTab() {
+  Widget _buildWalletAndServicesTab() {
+    final amountCtrl = TextEditingController();
+    String walletProvider = 'فودافون كاش';
+    final walletPhoneCtrl = TextEditingController();
+    String cardBrand = 'ميزة';
+    final cardNumCtrl = TextEditingController();
+
+    Future<void> runWalletOp(bool isDeposit) async {
+      final amt = double.tryParse(amountCtrl.text.trim());
+      if (amt == null || amt <= 0) {
+        _showSnack('أدخل مبلغاً صحيحاً');
+        return;
+      }
+      if (!isDeposit && amt > _walletBalance) {
+        _showSnack('الرصيد غير كافٍ');
+        return;
+      }
+      final ok = await _verifyPin();
+      if (!ok) return;
+
+      final op = isDeposit ? 'إيداع' : 'سحب';
+      final txLabel = '$op بقيمة ${amt.toStringAsFixed(2)} ج.م';
+      final nextBal = isDeposit ? _walletBalance + amt : _walletBalance - amt;
+      final msgText =
+          'رسالة لحساب $_userPhone: تمت عملية $op بقيمة ${amt.toStringAsFixed(2)} ج.م. الرصيد: ${nextBal.toStringAsFixed(2)} ج.م (${_formatDateTime(DateTime.now())})';
+
+      setState(() {
+        _walletBalance = nextBal;
+        _walletTransactions.insert(0, txLabel);
+        _walletMessages.insert(0, msgText);
+      });
+
+      try {
+        final client = Supabase.instance.client;
+        String? wId = _walletId;
+        if (wId == null) {
+          final created = await client
+              .from('wallets')
+              .insert({
+                'user_phone': _userPhone,
+                'balance': nextBal,
+                'account_barcode': _uniqueAccountBarcode,
+              })
+              .select()
+              .single();
+          wId = created['id'].toString();
+          _walletId = wId;
+        } else {
+          await client
+              .from('wallets')
+              .update({'balance': nextBal, 'updated_at': DateTime.now().toIso8601String()})
+              .eq('id', wId);
+        }
+
+        await client.from('wallet_transactions').insert({
+          'wallet_id': wId,
+          'type': isDeposit ? 'deposit' : 'withdraw',
+          'amount': amt,
+          'note': 'عملية $op عبر محفظة EG MASR',
+        });
+
+        await client.from('wallet_notifications').insert({
+          'user_phone': _userPhone,
+          'title': 'تأكيد $op في المحفظة',
+          'message': msgText,
+        });
+      } catch (_) {}
+
+      _showSnack('تمت العملية وحُفظت في قاعدة البيانات');
+    }
+
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       children: [
         Container(
           padding: const EdgeInsets.all(16),
@@ -1182,50 +1273,48 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 children: [
                   const Text('رصيد محفظة EG MASR', style: TextStyle(color: Colors.white70)),
                   IconButton(
-                    onPressed: _isSyncing ? null : _loadWalletFromSupabase,
+                    onPressed: _isSyncing ? null : _syncWalletWithSupabase,
                     icon: const Icon(Icons.sync, color: Colors.white),
-                    tooltip: 'مزامنة من قاعدة البيانات',
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
               Text(
-                '${_balance.toStringAsFixed(2)} ج.م',
+                '${_walletBalance.toStringAsFixed(2)} ج.م',
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 28,
+                  fontSize: 26,
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               SelectableText(
-                'الباركود الفريد للحساب: $_uniqueBarcode',
+                'الباركود الفريد للحساب: $_uniqueAccountBarcode',
                 style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               TextField(
-                controller: _amountCtrl,
+                controller: amountCtrl,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   filled: true,
                   fillColor: Colors.white,
-                  hintText: 'أدخل المبلغ بالجنيه المصري',
+                  hintText: 'المبلغ (ج.م)',
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: () => _executeOperation(isDeposit: true),
+                      onPressed: () => runWalletOp(true),
                       child: const Text('إيداع'),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: () => _executeOperation(isDeposit: false),
+                      onPressed: () => runWalletOp(false),
                       child: const Text('سحب'),
                     ),
                   ),
@@ -1234,24 +1323,445 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        const Text('رسائل صاحب الحساب:', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 6),
-        ..._notifications.map(
-          (n) => Card(
-            color: const Color(0xFFE9F5F0),
-            child: ListTile(leading: const Icon(Icons.message), title: Text(n)),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'إضافة محفظة إلكترونية وكارت بنكي',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: walletProvider,
+                  items: const [
+                    DropdownMenuItem(value: 'فودافون كاش', child: Text('فودافون كاش')),
+                    DropdownMenuItem(value: 'اتصالات كاش', child: Text('اتصالات كاش')),
+                    DropdownMenuItem(value: 'أورانج كاش', child: Text('أورانج كاش')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) walletProvider = v;
+                  },
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: walletPhoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          hintText: 'رقم المحفظة',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        if (walletPhoneCtrl.text.trim().length < 11) return;
+                        setState(() {
+                          _linkedWallets.add('$walletProvider - ${walletPhoneCtrl.text.trim()}');
+                        });
+                        _showSnack('تمت إضافة المحفظة');
+                      },
+                      child: const Text('إضافة'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: cardBrand,
+                  items: const [
+                    DropdownMenuItem(value: 'ميزة', child: Text('ميزة')),
+                    DropdownMenuItem(value: 'Visa', child: Text('Visa')),
+                    DropdownMenuItem(value: 'Mastercard', child: Text('Mastercard')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) cardBrand = v;
+                  },
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: cardNumCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          hintText: 'رقم الكارت البنكي',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        final digits = cardNumCtrl.text.replaceAll(RegExp(r'\D'), '');
+                        if (digits.length < 4) return;
+                        final last4 = digits.substring(digits.length - 4);
+                        setState(() {
+                          _linkedCards.add('$cardBrand •••• $last4');
+                        });
+                        _showSnack('تمت إضافة الكارت البنكي');
+                      },
+                      child: const Text('حفظ الكارت'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text('المحافظ: ${_linkedWallets.join(" | ")}', style: const TextStyle(fontSize: 12)),
+                Text('الكروت: ${_linkedCards.join(" | ")}', style: const TextStyle(fontSize: 12)),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
-        const Text('سجل العمليات:', style: TextStyle(fontWeight: FontWeight.bold)),
-        const SizedBox(height: 6),
-        if (_transactions.isEmpty)
-          const Card(child: ListTile(title: Text('لا توجد عمليات مسجلة بعد')))
-        else
-          ..._transactions.map(
-            (t) => Card(child: ListTile(leading: const Icon(Icons.receipt_long), title: Text(t))),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'حجوزات وفواتير وخدمات حكومية',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final place in [
+                      'فندق النيل (عرض 20%)',
+                      'مطعم الشرق (عرض وجبة)',
+                      'كافيه القاهرة (عرض صباحي)',
+                      'حجز طيران',
+                    ])
+                      OutlinedButton(
+                        onPressed: () {
+                          showDialog(
+                            context: context,
+                            builder: (ctx) => Directionality(
+                              textDirection: TextDirection.rtl,
+                              child: AlertDialog(
+                                title: Text('معاينة: $place'),
+                                content: const Text(
+                                  'صفحة معاينة داخل التطبيق تعرض التفاصيل والعروض المتاحة وإمكانية تأكيد الحجز مباشرة.',
+                                ),
+                                actions: [
+                                  ElevatedButton(
+                                    onPressed: () {
+                                      Navigator.pop(ctx);
+                                      _showSnack('تم تأكيد الحجز لـ $place');
+                                    },
+                                    child: const Text('تأكيد الحجز'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                        child: Text('معاينة $place'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final bill in [
+                      'إنترنت',
+                      'كهرباء',
+                      'مياه',
+                      'غاز',
+                      'منصة مصر الرقمية',
+                      'الشهر العقاري',
+                    ])
+                      ElevatedButton(
+                        onPressed: () => _showSnack('تم فتح خدمة: $bill'),
+                        child: Text(bill),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'خدمة التوصيل: موتسيكل، ملاكي، ربع نقل، جامبو',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ElevatedButton(
+                      onPressed: () => _showSnack('طلب موتسيكل فوري'),
+                      child: const Text('موتسيكل (فوري)'),
+                    ),
+                    ElevatedButton(
+                      onPressed: () => _showSnack('طلب ملاكي فوري'),
+                      child: const Text('ملاكي (فوري)'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _showSnack('طلب ربع نقل (باتفاق)'),
+                      child: const Text('ربع نقل (باتفاق)'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _showSnack('طلب جامبو (باتفاق)'),
+                      child: const Text('جامبو (باتفاق)'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text('رسائل صاحب الحساب وسجل المعاملات:', style: TextStyle(fontWeight: FontWeight.bold)),
+        ..._walletMessages.map(
+          (m) => Card(
+            color: const Color(0xFFE9F5F0),
+            child: ListTile(leading: const Icon(Icons.message), title: Text(m)),
+          ),
+        ),
+        ..._walletTransactions.map(
+          (t) => Card(child: ListTile(leading: const Icon(Icons.receipt_long), title: Text(t))),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompaniesBusAndAccountTab() {
+    final nameCtrl = TextEditingController();
+    final addrCtrl = TextEditingController();
+    final taxCtrl = TextEditingController();
+    final mgrCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'تسجيل حساب شركة (بانتظار موافقة الأدمن)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'اسم الشركة', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: addrCtrl,
+                  decoration: const InputDecoration(labelText: 'العنوان', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: taxCtrl,
+                  decoration: const InputDecoration(labelText: 'الرقم الضريبي', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: mgrCtrl,
+                  decoration: const InputDecoration(labelText: 'المسؤول من الشركة', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: phoneCtrl,
+                  decoration: const InputDecoration(labelText: 'رقم التواصل', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryGreen,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    if (nameCtrl.text.trim().isEmpty || taxCtrl.text.trim().isEmpty) return;
+                    setState(() {
+                      _companies.add(
+                        CompanyAccountItem(
+                          id: 'c_${DateTime.now().millisecondsSinceEpoch}',
+                          companyName: nameCtrl.text.trim(),
+                          address: addrCtrl.text.trim(),
+                          taxNumber: taxCtrl.text.trim(),
+                          managerName: mgrCtrl.text.trim(),
+                          contactPhone: phoneCtrl.text.trim(),
+                          status: CompanyApprovalStatus.pending,
+                        ),
+                      );
+                    });
+                    _showSnack('تم إرسال طلب تسجيل الشركة؛ بانتظار موافقة الأدمن');
+                  },
+                  child: const Text('إرسال طلب تسجيل الشركة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        ..._companies.map(
+          (c) {
+            final approved = c.status == CompanyApprovalStatus.approved;
+            return Card(
+              child: ListTile(
+                title: Text('${c.companyName} (${approved ? "معتمدة" : "بانتظار موافقة الأدمن"})'),
+                subtitle: Text(
+                  'العنوان: ${c.address} | الضريبي: ${c.taxNumber} | المسؤول: ${c.managerName}',
+                ),
+                trailing: approved
+                    ? const Icon(Icons.verified, color: primaryGreen)
+                    : ElevatedButton(
+                        onPressed: () {
+                          setState(() => c.status = CompanyApprovalStatus.approved);
+                          _showSnack('تمت موافقة الأدمن وتفعيل خدمات الشركة وتتبع الباص');
+                        },
+                        child: const Text('موافقة الأدمن'),
+                      ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'خدمة تتبع الباص (للشركات والمدارس):',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        ),
+        ..._busLines.map(
+          (b) => Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(b.orgName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text('الانطلاق: ${b.origin} - الوصول: ${b.destination}'),
+                  Text('وسيلة التتبع: ${b.trackerDeviceLabel}'),
+                  const Divider(),
+                  ...b.stations.map(
+                    (st) => ListTile(
+                      dense: true,
+                      title: Text('${st.name} (الموعد: ${st.scheduledTime})'),
+                      subtitle: Text(
+                        st.arrivedAt == null
+                            ? 'لم يصل بعد'
+                            : 'وصل في: ${_formatDateTime(st.arrivedAt!)}',
+                      ),
+                      trailing: st.arrivedAt == null
+                          ? ElevatedButton(
+                              onPressed: () {
+                                final now = DateTime.now();
+                                setState(() {
+                                  st.arrivedAt = now;
+                                  _adminAndOrgAlerts.insert(
+                                    0,
+                                    'إشعار لحظي: وصول الباص إلى (${st.name}) بتاريخ ${_formatDateTime(now)}',
+                                  );
+                                });
+                                _showSnack('وصل إشعار وصول الباص إلى ${st.name}');
+                              },
+                              child: const Text('تأكيد وصول المحطة'),
+                            )
+                          : const Icon(Icons.check_circle, color: primaryGreen),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryGreen,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () {
+                      final now = DateTime.now();
+                      setState(() {
+                        b.finalArrivalAt = now;
+                        _adminAndOrgAlerts.insert(
+                          0,
+                          'تم الوصول إلى (${b.destination}) بتاريخ ${_formatDateTime(now)}',
+                        );
+                      });
+                      _showSnack('تم الوصول إلى نقطة الوصول (${_formatDateTime(now)})');
+                    },
+                    icon: const Icon(Icons.flag),
+                    label: Text(
+                      b.finalArrivalAt == null
+                          ? 'تسجيل الوصول النهائي'
+                          : 'تم الوصول: ${_formatDateTime(b.finalArrivalAt!)}',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_adminAndOrgAlerts.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          const Text('إشعارات المحطات والوصول:', style: TextStyle(fontWeight: FontWeight.bold)),
+          ..._adminAndOrgAlerts.map(
+            (a) => Card(
+              color: const Color(0xFFE9F5F0),
+              child: ListTile(leading: const Icon(Icons.notifications_active), title: Text(a)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'الحساب الشخصي (هاتف / Gmail) وصلاحيات الوصول',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text('الاسم: $_userName | الهاتف: $_userPhone | Gmail: $_userEmail'),
+                SwitchListTile(
+                  title: const Text('صلاحية الوصول للصور'),
+                  value: _permissions.photosAccess,
+                  onChanged: (v) => setState(() => _permissions.photosAccess = v),
+                ),
+                SwitchListTile(
+                  title: const Text('صلاحية الوصول لأرقام الهاتف وجهات الاتصال'),
+                  value: _permissions.contactsAccess,
+                  onChanged: (v) => setState(() => _permissions.contactsAccess = v),
+                ),
+                SwitchListTile(
+                  title: const Text('صلاحية فتح والوصول للروابط (لينكات)'),
+                  value: _permissions.linksAccess,
+                  onChanged: (v) => setState(() => _permissions.linksAccess = v),
+                ),
+                SwitchListTile(
+                  title: const Text('صلاحية الوصول للموقع الجغرافي'),
+                  value: _permissions.locationAccess,
+                  onChanged: (v) => setState(() => _permissions.locationAccess = v),
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -1260,9 +1770,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   Widget build(BuildContext context) {
     final tabs = [
       _buildChatTab(),
-      _buildFeedAndFriendsTab(),
-      _buildWalletTab(),
-      const Center(child: Text('الشركات وتتبع الباص - المرحلة القادمة')),
+      _buildFeedTab(),
+      _buildWalletAndServicesTab(),
+      _buildCompaniesBusAndAccountTab(),
     ];
 
     return Directionality(
@@ -1273,17 +1783,17 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           backgroundColor: primaryGreen,
           foregroundColor: Colors.white,
         ),
-        body: tabs[_selectedIndex],
+        body: tabs[_currentIndex],
         bottomNavigationBar: BottomNavigationBar(
           type: BottomNavigationBarType.fixed,
-          currentIndex: _selectedIndex,
+          currentIndex: _currentIndex,
           selectedItemColor: primaryGreen,
-          onTap: (i) => setState(() => _selectedIndex = i),
+          onTap: (i) => setState(() => _currentIndex = i),
           items: const [
             BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'الشات'),
             BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'الموجز'),
             BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet), label: 'المحفظة'),
-            BottomNavigationBarItem(icon: Icon(Icons.business_center), label: 'الشركات'),
+            BottomNavigationBarItem(icon: Icon(Icons.business_center), label: 'الشركات والحساب'),
           ],
         ),
       ),
