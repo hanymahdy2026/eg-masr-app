@@ -66,11 +66,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _postMediaUrlCtrl = TextEditingController();
   String _postMediaType = 'text';
   String _postFilter = 'all';
-  final List> _posts = [];
-  final Set<String> _likedPostIds = {};
-  final Set<String> _savedItems = {};
+  final List<dynamic> _posts = [];
+  final List<String> _likedPostIds = [];
+  final List<String> _savedItems = [];
 
-  final List> _venues = [
+  final List<dynamic> _venues = [
     {
       'id': 'venue_hotel_1',
       'category': 'hotel',
@@ -114,7 +114,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       ],
     },
   ];
-  final List> _bookings = [];
+  final List<dynamic> _bookings = [];
 
   String _walletProvider = 'Vodafone Cash';
   final TextEditingController _walletPhoneCtrl = TextEditingController();
@@ -124,14 +124,14 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _dailyLimitCtrl = TextEditingController(text: '600');
   final TextEditingController _monthlyLimitCtrl = TextEditingController(text: '5000');
   String _selectedPaySource = 'wallet_balance';
-  final List> _paymentMethods = [];
-  final List> _transactions = [];
+  final List<dynamic> _paymentMethods = [];
+  final List<dynamic> _transactions = [];
 
   String _rideType = 'motorcycle';
   final TextEditingController _pickupCtrl = TextEditingController();
   final TextEditingController _dropoffCtrl = TextEditingController();
   final TextEditingController _distanceKmCtrl = TextEditingController(text: '10');
-  final List> _rides = [];
+  final List<dynamic> _rides = [];
   final List<double> _captainRatings = [4.8];
 
   String _serviceKind = 'bill';
@@ -141,8 +141,8 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _dateCtrl = TextEditingController(text: '2026-12-25');
   final TextEditingController _amountCtrl = TextEditingController(text: '150');
   bool _recurringBill = false;
-  final List> _serviceRequests = [];
-  final List> _serviceCart = [];
+  final List<dynamic> _serviceRequests = [];
+  final List<dynamic> _serviceCart = [];
   final List<String> _reminders = [];
 
   bool _captainOnline = false;
@@ -157,10 +157,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _delayReasonCtrl = TextEditingController();
   final TextEditingController _rerouteCtrl = TextEditingController();
 
-  final List> _busRoutes = [];
+  final List<dynamic> _busRoutes = [];
   String? _selectedRouteId;
-  final List> _busStations = [];
-  final List> _busSubscribers = [];
+  final List<dynamic> _busStations = [];
+  final List<dynamic> _busSubscribers = [];
   final List<String> _busAlerts = [];
 
   @override
@@ -198,9 +198,9 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     super.dispose();
   }
 
-  List> _toMapList(dynamic raw) {
-    if (raw is! List) return [];
-    return raw.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  List<dynamic> _toList(dynamic raw) {
+    if (raw is List) return List<dynamic>.from(raw);
+    return [];
   }
 
   String _genBarcode(String phone) {
@@ -220,7 +220,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
 
   double get _avgCaptainRating {
     if (_captainRatings.isEmpty) return 5.0;
-    final sum = _captainRatings.fold<double>(0, (a, b) => a + b);
+    double sum = 0;
+    for (final r in _captainRatings) {
+      sum += r;
+    }
     return sum / _captainRatings.length;
   }
 
@@ -367,14 +370,14 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             .single();
       }
       final wId = w['id']?.toString();
-      List> txRows = [];
+      List<dynamic> txRows = [];
       if (wId != null) {
         final rawTx = await db
             .from('wallet_transactions')
             .select()
             .eq('wallet_id', wId)
             .order('created_at', ascending: false);
-        txRows = _toMapList(rawTx);
+        txRows = _toList(rawTx);
       }
       if (!mounted) return;
       setState(() {
@@ -427,7 +430,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           _spentToday += amount;
           _spentMonth += amount;
         }
-        _transactions.insert(0, Map<String, dynamic>.from(tx));
+        _transactions.insert(0, tx);
       });
     } else if (mounted) {
       setState(() {
@@ -495,7 +498,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .single();
       if (!mounted) return;
       setState(() {
-        _posts.insert(0, Map<String, dynamic>.from(row));
+        _posts.insert(0, row);
         _postTextCtrl.clear();
         _postMediaUrlCtrl.clear();
       });
@@ -515,7 +518,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _posts
           ..clear()
-          ..addAll(_toMapList(rows));
+          ..addAll(_toList(rows));
       });
     } catch (_) {}
   }
@@ -531,13 +534,13 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _bookings
           ..clear()
-          ..addAll(_toMapList(rows));
+          ..addAll(_toList(rows));
       });
     } catch (_) {}
   }
 
-  void _openVenueDialog(Map<String, dynamic> venue) {
-    final pkgs = List>.from(venue['packages'] as List);
+  void _openVenueDialog(dynamic venue) {
+    final pkgs = (venue['packages'] as List?) ?? [];
     int selectedPkg = 0;
     final dateCtrl = TextEditingController(text: '2026-12-22');
     final guestsCtrl = TextEditingController(text: '2');
@@ -549,9 +552,9 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx2, setLocal) {
-          final pkg = pkgs[selectedPkg];
+          final pkg = pkgs.isNotEmpty ? pkgs[selectedPkg] : {'label_ar': 'باقة أساسية', 'label_en': 'Standard', 'amount': 250.0};
           final pkgLabel = _t(pkg['label_ar'].toString(), pkg['label_en'].toString());
-          final rateAmt = (pkg['amount'] as double?) ?? 250.0;
+          final rateAmt = double.tryParse(pkg['amount'].toString()) ?? 250.0;
 
           return Directionality(
             textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
@@ -569,24 +572,25 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                     const SizedBox(height: 6),
                     Text(_t(venue['details_ar'].toString(), venue['details_en'].toString())),
                     const SizedBox(height: 8),
-                    DropdownButtonFormField<int>(
-                      initialValue: selectedPkg,
-                      decoration: InputDecoration(
-                        labelText: _t('اختر الباقة / العرض', 'Select Package / Offer'),
-                        border: const OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                      items: List.generate(
-                        pkgs.length,
-                        (idx) => DropdownMenuItem<int>(
-                          value: idx,
-                          child: Text('${_t(pkgs[idx]["label_ar"].toString(), pkgs[idx]["label_en"].toString())} (${pkgs[idx]["amount"]} ${_t("ج.م", "EGP")})'),
+                    if (pkgs.isNotEmpty)
+                      DropdownButtonFormField<int>(
+                        value: selectedPkg,
+                        decoration: InputDecoration(
+                          labelText: _t('اختر الباقة / العرض', 'Select Package / Offer'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
                         ),
+                        items: List.generate(
+                          pkgs.length,
+                          (idx) => DropdownMenuItem<int>(
+                            value: idx,
+                            child: Text('${_t(pkgs[idx]["label_ar"].toString(), pkgs[idx]["label_en"].toString())} (${pkgs[idx]["amount"]} ${_t("ج.م", "EGP")})'),
+                          ),
+                        ),
+                        onChanged: (v) {
+                          if (v != null) setLocal(() => selectedPkg = v);
+                        },
                       ),
-                      onChanged: (v) {
-                        if (v != null) setLocal(() => selectedPkg = v);
-                      },
-                    ),
                     const SizedBox(height: 8),
                     TextField(
                       controller: dateCtrl,
@@ -660,7 +664,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                           .single();
                       if (mounted) {
                         setState(() {
-                          _bookings.insert(0, Map<String, dynamic>.from(row));
+                          _bookings.insert(0, row);
                           _reminders.add('${_t("موعد حجز", "Booking reminder")}: $venueName (${dateCtrl.text.trim()})');
                         });
                         _snack('${_t("تم تأكيد حجز", "Booking confirmed")}: $venueName');
@@ -680,7 +684,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     );
   }
 
-  void _editBookingDialog(Map<String, dynamic> b) {
+  void _editBookingDialog(dynamic b) {
     final id = b['id']?.toString();
     if (id == null) return;
     final dateCtrl = TextEditingController(text: b['booking_date']?.toString() ?? '2026-12-22');
@@ -753,7 +757,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _paymentMethods
           ..clear()
-          ..addAll(_toMapList(rows));
+          ..addAll(_toList(rows));
       });
     } catch (_) {}
   }
@@ -777,7 +781,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .select()
           .single();
       if (!mounted) return;
-      setState(() => _paymentMethods.insert(0, Map<String, dynamic>.from(row)));
+      setState(() => _paymentMethods.insert(0, row));
       _snack('${_t("تم ربط", "Linked")} $provider');
     } catch (e) {
       _snack('${_t("تعذر الربط", "Link error")}: $e');
@@ -806,7 +810,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _rides
           ..clear()
-          ..addAll(_toMapList(rows));
+          ..addAll(_toList(rows));
       });
     } catch (_) {}
   }
@@ -833,8 +837,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .select()
           .single();
       if (!mounted) return;
+      final copy = Map<String, dynamic>.from(row);
+      copy['estimated_fare'] = fare;
       setState(() {
-        _rides.insert(0, {...Map<String, dynamic>.from(row), 'estimated_fare': fare});
+        _rides.insert(0, copy);
         _pickupCtrl.clear();
         _dropoffCtrl.clear();
       });
@@ -874,11 +880,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     );
   }
 
-  Future<void> _updateRideStatus(Map<String, dynamic> ride, String status) async {
+  Future<void> _updateRideStatus(dynamic ride, String status) async {
     final rideId = ride['id']?.toString();
     if (rideId == null) return;
     final km = double.tryParse(_distanceKmCtrl.text.trim()) ?? 10.0;
-    final fare = (ride['estimated_fare'] as double?) ?? _estimateFare(ride['ride_type']?.toString() ?? 'car', km);
+    final fare = double.tryParse(ride['estimated_fare']?.toString() ?? '') ?? _estimateFare(ride['ride_type']?.toString() ?? 'car', km);
     try {
       await Supabase.instance.client
           .from('rides')
@@ -906,7 +912,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _serviceRequests
           ..clear()
-          ..addAll(_toMapList(rows));
+          ..addAll(_toList(rows));
       });
     } catch (_) {}
   }
@@ -939,7 +945,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       _addRequestToCart();
       if (_serviceCart.isEmpty) return;
     }
-    final totalAmt = _serviceCart.fold<double>(0.0, (acc, item) => acc + ((item['amount'] as double?) ?? 0.0));
+    double totalAmt = 0.0;
+    for (final item in _serviceCart) {
+      totalAmt += double.tryParse(item['amount']?.toString() ?? '') ?? 0.0;
+    }
     try {
       if (_selectedPaySource == 'wallet_balance' && totalAmt > 0) {
         await _recordWalletTx(
@@ -950,7 +959,8 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
         );
       }
 
-      for (final item in List>.from(_serviceCart)) {
+      final snapshot = List<dynamic>.from(_serviceCart);
+      for (final item in snapshot) {
         final row = await Supabase.instance.client
             .from('service_requests')
             .insert({
@@ -967,7 +977,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             .single();
         if (mounted) {
           setState(() {
-            _serviceRequests.insert(0, Map<String, dynamic>.from(row));
+            _serviceRequests.insert(0, row);
             if (item['recurring'] == true) {
               _reminders.add('${_t("فاتورة دورية مجدولة", "Recurring bill")}: ${_serviceLabel(item["service_name"].toString())}');
             }
@@ -991,8 +1001,12 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .select()
           .order('created_at', ascending: false);
       if (!mounted) return;
-      final list = _toMapList(routes);
-      final validIds = list.map((r) => r['id']?.toString()).whereType<String>().toList();
+      final list = _toList(routes);
+      final validIds = <String>[];
+      for (final r in list) {
+        final idStr = r['id']?.toString();
+        if (idStr != null && idStr.isNotEmpty) validIds.add(idStr);
+      }
       String? chosen = _selectedRouteId;
       if (chosen == null || !validIds.contains(chosen)) {
         chosen = validIds.isNotEmpty ? validIds.first : null;
@@ -1067,16 +1081,20 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .order('event_timestamp', ascending: false);
 
       if (!mounted) return;
+      final alertTexts = <String>[];
+      for (final n in _toList(notifs)) {
+        alertTexts.add(n['notification_text']?.toString() ?? '');
+      }
       setState(() {
         _busStations
           ..clear()
-          ..addAll(_toMapList(stations));
+          ..addAll(_toList(stations));
         _busSubscribers
           ..clear()
-          ..addAll(_toMapList(subs));
+          ..addAll(_toList(subs));
         _busAlerts
           ..clear()
-          ..addAll(_toMapList(notifs).map((n) => n['notification_text']?.toString() ?? ''));
+          ..addAll(alertTexts);
       });
     } catch (_) {}
   }
@@ -1089,14 +1107,17 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       _snack(_t('اختر الباص وأدخل اسم المشترك ومحطته', 'Select a bus and enter subscriber name & station'));
       return;
     }
-    final route = _busRoutes.firstWhere(
-      (r) => r['id']?.toString() == _selectedRouteId,
-      orElse: () => {'bus_number': ''},
-    );
+    var busNumberStr = '';
+    for (final r in _busRoutes) {
+      if (r['id']?.toString() == _selectedRouteId) {
+        busNumberStr = r['bus_number']?.toString() ?? '';
+        break;
+      }
+    }
     try {
       await Supabase.instance.client.from('bus_subscribers').insert({
         'route_id': _selectedRouteId,
-        'bus_number': route['bus_number']?.toString() ?? '',
+        'bus_number': busNumberStr,
         'subscriber_name': name,
         'subscriber_phone': phone,
         'station_name': station,
@@ -1112,17 +1133,20 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     }
   }
 
-  Future<void> _markStationArrived(Map<String, dynamic> station) async {
+  Future<void> _markStationArrived(dynamic station) async {
     if (_selectedRouteId == null) return;
     final stId = station['id'];
     final stName = station['station_name']?.toString() ?? _t('محطة', 'Station');
     final now = DateTime.now();
     final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    final matchedSubs = _busSubscribers
-        .where((s) => s['station_name']?.toString().trim().toLowerCase() == stName.trim().toLowerCase())
-        .map((s) => s['subscriber_name']?.toString() ?? '')
-        .where((n) => n.isNotEmpty)
-        .toList();
+    final matchedSubs = <String>[];
+    for (final s in _busSubscribers) {
+      final sStation = s['station_name']?.toString().trim().toLowerCase() ?? '';
+      if (sStation == stName.trim().toLowerCase()) {
+        final sName = s['subscriber_name']?.toString() ?? '';
+        if (sName.isNotEmpty) matchedSubs.add(sName);
+      }
+    }
     final subNote = matchedSubs.isEmpty
         ? ''
         : ' (${_t("تنبيه للمشتركين", "Alert for")}: ${matchedSubs.join(", ")})';
@@ -1202,10 +1226,12 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   }
 
   Widget _buildFeedAndBookings() {
-    final visiblePosts = _posts.where((p) {
-      if (_postFilter == 'all') return true;
-      return (p['media_type']?.toString() ?? 'text') == _postFilter;
-    }).toList();
+    final visiblePosts = <dynamic>[];
+    for (final p in _posts) {
+      if (_postFilter == 'all' || (p['media_type']?.toString() ?? 'text') == _postFilter) {
+        visiblePosts.add(p);
+      }
+    }
 
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -1224,7 +1250,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
-                  initialValue: _postMediaType,
+                  value: _postMediaType,
                   items: [
                     DropdownMenuItem(value: 'text', child: Text(_t('منشور نصي', 'Text Post'))),
                     DropdownMenuItem(value: 'image', child: Text(_t('صورة', 'Image'))),
@@ -1324,7 +1350,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
         ],
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
-          initialValue: _postFilter,
+          value: _postFilter,
           decoration: InputDecoration(
             labelText: _t('تصفية منشورات الموجز', 'Filter feed posts'),
             border: const OutlineInputBorder(),
@@ -1426,7 +1452,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
         ),
       ),
     ];
-    final validPayIds = paySources.map((e) => e.value).toList();
+    final validPayIds = <String?>[];
+    for (final e in paySources) {
+      validPayIds.add(e.value);
+    }
     if (!validPayIds.contains(_selectedPaySource)) {
       _selectedPaySource = 'wallet_balance';
     }
@@ -1519,4 +1548,575 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('وسيلة الدفع المفضلة وربط المحافظ/البطاقات', 'Preferred Payment & Linked Methods'), style: const
+                Text(_t('وسيلة الدفع المفضلة وربط المحافظ/البطاقات', 'Preferred Payment & Linked Methods'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: _selectedPaySource,
+                  items: paySources,
+                  onChanged: (v) {
+                    if (v != null) setState(() => _selectedPaySource = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _walletProvider,
+                  items: [
+                    DropdownMenuItem(value: 'Vodafone Cash', child: Text(_t('فودافون كاش', 'Vodafone Cash'))),
+                    DropdownMenuItem(value: 'Etisalat Cash', child: Text(_t('اتصالات كاش', 'Etisalat Cash'))),
+                    DropdownMenuItem(value: 'Orange Cash', child: Text(_t('أورانج كاش', 'Orange Cash'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _walletProvider = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _walletPhoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(
+                          hintText: _t('رقم المحفظة', 'Wallet number'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        if (_walletPhoneCtrl.text.trim().length >= 11) {
+                          _addPaymentMethod(
+                            kind: 'mobile_wallet',
+                            provider: _walletProvider,
+                            label: _walletPhoneCtrl.text.trim(),
+                          );
+                          _walletPhoneCtrl.clear();
+                        }
+                      },
+                      child: Text(_t('ربط المحفظة', 'Link Wallet')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _cardBrand,
+                  items: [
+                    DropdownMenuItem(value: 'visa', child: Text(_t('فيزا', 'Visa'))),
+                    DropdownMenuItem(value: 'mastercard', child: Text(_t('ماستركارد', 'Mastercard'))),
+                    DropdownMenuItem(value: 'meeza', child: Text(_t('ميزة', 'Meeza'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _cardBrand = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _cardNumCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          hintText: _t('رقم البطاقة البنكية', 'Bank card number'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        final digits = _cardNumCtrl.text.replaceAll(RegExp(r'\D'), '');
+                        if (digits.length >= 4) {
+                          final last4 = digits.substring(digits.length - 4);
+                          _addPaymentMethod(
+                            kind: 'bank_card',
+                            provider: _cardBrand.toUpperCase(),
+                            label: '•••• $last4',
+                            last4: last4,
+                          );
+                          _cardNumCtrl.clear();
+                        }
+                      },
+                      child: Text(_t('ربط البطاقة', 'Link Card')),
+                    ),
+                  ],
+                ),
+                const Divider(),
+                ..._paymentMethods.map(
+                  (m) => ListTile(
+                    dense: true,
+                    title: Text('${m['provider_name']} - ${m['account_label']}'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete, color: Colors.red),
+                      onPressed: () => _deletePaymentMethod(m['id'].toString()),
+                    ),
+                  ),
+                ),
+                if (_transactions.isNotEmpty) ...[
+                  const Divider(),
+                  Text(_t('سجل معاملات المحفظة:', 'Wallet Transactions:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ..._transactions.take(6).map(
+                        (tx) => ListTile(
+                          dense: true,
+                          title: Text('${tx['type']} • ${tx['amount']} ${_t("ج.م", "EGP")}'),
+                          subtitle: Text(tx['note']?.toString() ?? ''),
+                        ),
+                      ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_t('طلب مشوار (كل نوع منفصل + تسعير تقديري)', 'Request Ride (Separate Types & Fare Estimate)'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _rideType,
+                  items: [
+                    DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتسيكل', 'Motorcycle'))),
+                    DropdownMenuItem(value: 'car', child: Text(_t('ملاكي', 'Car'))),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text(_t('ربع نقل', 'Quarter Truck'))),
+                    DropdownMenuItem(value: 'jumbo', child: Text(_t('جامبو', 'Jumbo Truck'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _rideType = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _pickupCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('من أين؟', 'Pickup location'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _dropoffCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('إلى أين؟', 'Dropoff location'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _distanceKmCtrl,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: _t('المسافة التقريبية (كم)', 'Approx. distance (km)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_t("التقدير", "Estimated fare")}: ${estFare.toStringAsFixed(0)} ${_t("ج.م", "EGP")}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, color: _green),
+                ),
+                const SizedBox(height: 6),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                  onPressed: _requestRide,
+                  child: Text('${_t("طلب", "Request")} ${_rideLabel(_rideType)}'),
+                ),
+                const Divider(),
+                ..._rides.map(
+                  (r) => ListTile(
+                    dense: true,
+                    title: Text('${_rideLabel(r['ride_type']?.toString() ?? '')}: ${r['pickup_location']} ← ${r['dropoff_location']}'),
+                    subtitle: Text('${_t("الحالة", "Status")}: ${r['status']}'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _t('الفواتير والخدمات الحكومية + الجدولة + السلة + التنبيهات', 'Bills & Gov Services + Recurring + Cart + Reminders'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _serviceKind,
+                  items: [
+                    DropdownMenuItem(value: 'bill', child: Text(_t('فواتير: إنترنت / كهرباء / مياه / غاز', 'Bills: Internet / Electric / Water / Gas'))),
+                    DropdownMenuItem(value: 'gov_service', child: Text(_t('خدمات حكومية ومواعيد', 'Government Services & Appointments'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() {
+                        _serviceKind = v;
+                        _serviceName = v == 'bill' ? billKeys.first : govKeys.first;
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: _serviceName,
+                  items: currentKeys.map((k) => DropdownMenuItem(value: k, child: Text(_serviceLabel(k)))).toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _serviceName = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _refCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('رقم الاشتراك / العداد أو الرقم القومي', 'Account/Meter No. or National ID'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _officeCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('فرع الشهر العقاري أو المزود (اختياري)', 'Notary branch or provider (optional)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_serviceKind == 'bill')
+                  TextField(
+                    controller: _amountCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: _t('قيمة الفاتورة', 'Bill Amount'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  )
+                else
+                  TextField(
+                    controller: _dateCtrl,
+                    decoration: InputDecoration(
+                      labelText: _t('تاريخ الموعد', 'Appointment Date'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                SwitchListTile(
+                  dense: true,
+                  title: Text(_t('جدولة فاتورة دورية شهرية', 'Schedule recurring monthly bill')),
+                  value: _recurringBill,
+                  onChanged: (v) => setState(() => _recurringBill = v),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _addRequestToCart,
+                        child: Text('${_t("أضف للسلة", "Add to Cart")} (${_serviceCart.length})'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                        onPressed: _checkoutServiceCart,
+                        child: Text(_t('تنفيذ / سداد', 'Checkout')),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_reminders.isNotEmpty) ...[
+                  const Divider(),
+                  Text(_t('تنبيهات المواعيد والاستحقاقات:', 'Reminders & Due Dates:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ..._reminders.map((rm) => Text('• $rm', style: const TextStyle(fontSize: 12))),
+                ],
+                const Divider(),
+                ..._serviceRequests.map(
+                  (sr) => ListTile(
+                    dense: true,
+                    title: Text('${_serviceLabel(sr['service_name']?.toString() ?? '')} • ${sr['subscriber_or_national_id']}'),
+                    subtitle: Text('${_t("الحالة", "Status")}: ${sr['status']}${sr['appointment_date'] != null ? " • ${sr['appointment_date']}" : ""}'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCaptainAndBus() {
+    final validRouteIds = <String>[];
+    for (final b in _busRoutes) {
+      final idStr = b['id']?.toString();
+      if (idStr != null && idStr.isNotEmpty) validRouteIds.add(idStr);
+    }
+    final safeRouteId = validRouteIds.contains(_selectedRouteId) ? _selectedRouteId : (validRouteIds.isNotEmpty ? validRouteIds.first : null);
+
+    final activeRides = <dynamic>[];
+    for (final r in _rides) {
+      if (r['status'] != 'completed') activeRides.add(r);
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '${_t("بوابة الكابتن", "Captain Portal")} • ${_t("التقييم", "Rating")}: ${_avgCaptainRating.toStringAsFixed(1)} ★ • ${_t("الأرباح", "Earnings")}: ${_captainEarnings.toStringAsFixed(0)} ${_t("ج.م", "EGP")}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                SwitchListTile(
+                  title: Text(_captainOnline ? _t('متصل لاستقبال الطلبات', 'Online for Requests') : _t('غير متصل', 'Offline')),
+                  value: _captainOnline,
+                  onChanged: (v) => setState(() => _captainOnline = v),
+                ),
+                DropdownButtonFormField<String>(
+                  value: _captainVehicle,
+                  items: [
+                    DropdownMenuItem(value: 'motorcycle', child: Text('${_t("المركبة", "Vehicle")}: ${_t("موتسيكل", "Motorcycle")}')),
+                    DropdownMenuItem(value: 'car', child: Text('${_t("المركبة", "Vehicle")}: ${_t("ملاكي", "Car")}')),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text('${_t("المركبة", "Vehicle")}: ${_t("ربع نقل", "Quarter Truck")}')),
+                    DropdownMenuItem(value: 'jumbo', child: Text('${_t("المركبة", "Vehicle")}: ${_t("جامبو", "Jumbo Truck")}')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _captainVehicle = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                ...activeRides.map(
+                  (r) => Card(
+                    color: const Color(0xFFF4FBF8),
+                    child: ListTile(
+                      title: Text('${_rideLabel(r['ride_type']?.toString() ?? '')} • ${r['pickup_location']} ← ${r['dropoff_location']}'),
+                      subtitle: Text('${_t("الحالة", "Status")}: ${r['status']}'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (r['status'] == 'searching')
+                            ElevatedButton(
+                              onPressed: () => _updateRideStatus(r, 'accepted'),
+                              child: Text(_t('قبول', 'Accept')),
+                            ),
+                          if (r['status'] == 'accepted')
+                            ElevatedButton(
+                              onPressed: () => _updateRideStatus(r, 'in_progress'),
+                              child: Text(_t('بدء', 'Start')),
+                            ),
+                          if (r['status'] == 'in_progress')
+                            ElevatedButton(
+                              onPressed: () => _updateRideStatus(r, 'completed'),
+                              child: Text(_t('إنهاء', 'Complete')),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _t('تتبع الباص برقم الباص + المشتركين ومحطاتهم + التأخير', 'Bus Tracking by Bus No. + Subscribers, Stations & Delays'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _busNumCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('رقم الباص (مثال: BUS-101)', 'Bus Number (e.g. BUS-101)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _busOrgCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('اسم الشركة أو المدرسة', 'Company or School Name'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                  onPressed: _addBusRoute,
+                  child: Text(_t('إضافة الباص', 'Add Bus')),
+                ),
+                const SizedBox(height: 10),
+                if (safeRouteId != null)
+                  DropdownButtonFormField<String>(
+                    value: safeRouteId,
+                    decoration: InputDecoration(
+                      labelText: _t('اختر رقم الباص لمتابعته وحده', 'Select Bus Number to Track Individually'),
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: _busRoutes
+                        .map((b) => DropdownMenuItem(value: b['id']?.toString(), child: Text('${_t("باص", "Bus")} #${b['bus_number'] ?? '-'} • ${b['org_name'] ?? ''}')))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() => _selectedRouteId = v);
+                        _loadBusDetails(v);
+                      }
+                    },
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _delayReasonCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('سبب التأخير (مثل زحام مروري / 15 دقيقة)', 'Delay reason (e.g. traffic / 15m)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _rerouteCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('تغيير مسار مؤقت (اختياري)', 'Temporary reroute (optional)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton(
+                  onPressed: _sendBusDelayOrReroute,
+                  child: Text(_t('إرسال تنبيه تأخير أو تغيير مسار', 'Send Delay / Reroute Alert')),
+                ),
+                const SizedBox(height: 10),
+                Text(_t('المحطات:', 'Stations:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                ..._busStations.map(
+                  (st) => ListTile(
+                    dense: true,
+                    title: Text('${st['station_name']} (${st['scheduled_time_label'] ?? ''})'),
+                    subtitle: Text(st['arrived_at'] == null ? _t('لم يصل بعد', 'Not arrived yet') : '${_t("وصل", "Arrived")}: ${st['arrived_at']}'),
+                    trailing: st['arrived_at'] == null
+                        ? ElevatedButton(onPressed: () => _markStationArrived(st), child: Text(_t('تأكيد الوصول', 'Mark Arrived')))
+                        : const Icon(Icons.check_circle, color: _green),
+                  ),
+                ),
+                const Divider(),
+                Text(_t('إضافة مشترك في هذا الباص وتحديد محطته الخاصة:', 'Add Bus Subscriber & Custom Station:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _subNameCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('اسم المشترك', 'Subscriber Name'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _subPhoneCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('هاتف المشترك', 'Subscriber Phone'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _subStationCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('محطة المشترك الخاصة', 'Subscriber Station'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ElevatedButton(onPressed: _addSubscriber, child: Text(_t('إضافة المشترك', 'Add Subscriber'))),
+                const SizedBox(height: 8),
+                Text(_t('المشتركون المسجلون في الباص:', 'Subscribers on This Bus:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                ..._busSubscribers.map(
+                  (s) => ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.person_pin_circle, color: _green),
+                    title: Text('${s['subscriber_name']}'),
+                    subtitle: Text('${_t("محطته", "Station")}: ${s['station_name']} • ${s['subscriber_phone'] ?? '-'}'),
+                  ),
+                ),
+                if (_busAlerts.isNotEmpty) ...[
+                  const Divider(),
+                  Text(_t('إشعارات المحطات والتأخير:', 'Station & Delay Notifications:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ..._busAlerts.map((a) => Text('• $a', style: const TextStyle(fontSize: 12))),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = [_buildFeedAndBookings(), _buildWalletRidesAndServices(), _buildCaptainAndBus()];
+    return Directionality(
+      textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('EG MASR'),
+          backgroundColor: _green,
+          foregroundColor: Colors.white,
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: _syncAll,
+              tooltip: _t('مزامنة', 'Sync'),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _lang = _isAr ? 'en' : 'ar'),
+              child: Text(
+                _isAr ? 'EN' : 'عربي',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        body: tabs[_tab],
+        bottomNavigationBar: BottomNavigationBar(
+          currentIndex: _tab,
+          selectedItemColor: _green,
+          onTap: (i) => setState(() => _tab = i),
+          items: [
+            BottomNavigationBarItem(icon: const Icon(Icons.dynamic_feed), label: _t('الموجز والحجز', 'Feed & Book')),
+            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Bills')),
+            BottomNavigationBarItem(icon: const Icon(Icons.directions_bus), label: _t('الكابتن والباص', 'Captain & Bus')),
+          ],
+        ),
+      ),
+    );
+  }
+}
