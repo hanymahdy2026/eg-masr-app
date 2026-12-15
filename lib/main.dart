@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const String kSupabaseUrl = 'https://bdbdimphbrsezftindck.supabase.co';
@@ -14,11 +14,11 @@ Future<void> main() async {
     url: kSupabaseUrl,
     anonKey: kSupabaseAnonKey,
   );
-  runApp(const EgMasrLiveApp());
+  runApp(const EgMasrCompleteApp());
 }
 
-class EgMasrLiveApp extends StatelessWidget {
-  const EgMasrLiveApp({super.key});
+class EgMasrCompleteApp extends StatelessWidget {
+  const EgMasrCompleteApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -42,195 +42,186 @@ class EgMasrHomeScreen extends StatefulWidget {
 }
 
 class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
-  static const Color primaryGreen = Color(0xFF006A4E);
-  int _tabIndex = 0;
+  static const Color green = Color(0xFF006A4E);
+  int _tab = 0;
 
   final String _userName = 'هاني مهدي';
   final String _userPhone = '01012055498';
   late String _barcode;
-  String? _walletId;
   double _balance = 1250.00;
   String? _pinHash;
-  bool _loadingWallet = false;
-  bool _loadingPosts = false;
-  bool _loadingBookings = false;
 
-  final List<String> _threads = ['عام EG MASR', 'أحمد حسن', 'جروب الرحلات'];
-  String _activeThread = 'عام EG MASR';
-  final List> _chatMessages = [];
-  RealtimeChannel? _chatChannel;
-
+  final ImagePicker _picker = ImagePicker();
+  XFile? _pickedMedia;
+  String _postMediaType = 'text';
   final List> _posts = [];
-  final Map<String, List<String>> _postComments = {};
 
+  final List> _venues = [
+    {
+      'category': 'hotel',
+      'category_ar': 'فندق',
+      'name': 'فندق النيل الذهبي',
+      'offer': 'عرض خاص: خصم 20% وإفطار مجاني',
+      'details': 'غرفة مزدوجة بإطلالة مباشرة، واي فاي مجاني، تسجيل دخول مرن.',
+      'price_hint': '1450 ج.م / الليلة',
+    },
+    {
+      'category': 'restaurant',
+      'category_ar': 'مطعم',
+      'name': 'مطعم الشرق الأصيل',
+      'offer': 'عرض عائلي: صينية مشويات + مشروبات',
+      'details': 'جلسات عائلية وحجز طاولة مسبق بدون انتظار.',
+      'price_hint': '680 ج.م / للفردين',
+    },
+    {
+      'category': 'cafe',
+      'category_ar': 'كافيه',
+      'name': 'كافيه العاشر الكلاسيك',
+      'offer': 'عرض صباحي: 2 قهوة مختصة + مخبوزات',
+      'details': 'مكان هادئ للعمل والاجتماعات مع إمكانية حجز ركن خاص.',
+      'price_hint': '220 ج.م / للعرض',
+    },
+  ];
   final List> _bookings = [];
-  final List<String> _walletHistory = [];
+
+  final List> _paymentMethods = [];
+  String _rideType = 'motorcycle';
+  final List> _rides = [];
+
+  String _serviceKind = 'bill';
+  String _serviceName = 'إنترنت';
+  final List> _serviceRequests = [];
+
+  bool _captainOnline = false;
+  String _captainVehicle = 'car';
+
+  final List> _busRoutes = [];
+  String? _selectedRouteId;
+  final List> _busStations = [];
+  final List> _busSubscribers = [];
+  final List<String> _busAlerts = [];
 
   @override
   void initState() {
     super.initState();
-    _barcode = _makeBarcode(_userPhone);
-    _loadAllFromSupabase();
-    _subscribeRealtimeChat();
+    _barcode = _genBarcode(_userPhone);
+    _loadAll();
   }
 
-  @override
-  void dispose() {
-    if (_chatChannel != null) {
-      Supabase.instance.client.removeChannel(_chatChannel!);
-    }
-    super.dispose();
-  }
-
-  String _makeBarcode(String phone) {
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    final code = Random.secure().nextInt(900000) + 100000;
-    return 'EGM-$digits-$code';
+  String _genBarcode(String phone) {
+    final clean = phone.replaceAll(RegExp(r'\D'), '');
+    final rnd = Random.secure().nextInt(900000) + 100000;
+    return 'EGM-$clean-$rnd';
   }
 
   String _hashPin(String pin) => sha256.convert(utf8.encode(pin)).toString();
 
-  void _notify(String text) {
+  void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), backgroundColor: primaryGreen),
+      SnackBar(content: Text(msg), backgroundColor: green),
     );
   }
 
-  Future<void> _loadAllFromSupabase() async {
+  Future<void> _loadAll() async {
     await Future.wait([
       _loadWallet(),
-      _loadChatMessages(),
       _loadPosts(),
       _loadBookings(),
+      _loadPaymentMethods(),
+      _loadRides(),
+      _loadServiceRequests(),
+      _loadBusRoutes(),
     ]);
   }
 
   Future<void> _loadWallet() async {
-    setState(() => _loadingWallet = true);
     try {
-      final client = Supabase.instance.client;
-      var w = await client
-          .from('wallets')
-          .select()
-          .eq('user_phone', _userPhone)
-          .maybeSingle();
-
+      final db = Supabase.instance.client;
+      var w = await db.from('wallets').select().eq('user_phone', _userPhone).maybeSingle();
       if (w == null) {
-        w = await client
+        w = await db
             .from('wallets')
-            .insert({
-              'user_phone': _userPhone,
-              'balance': _balance,
-              'account_barcode': _barcode,
-            })
+            .insert({'user_phone': _userPhone, 'balance': _balance, 'account_barcode': _barcode})
             .select()
             .single();
       }
-
-      final wId = w['id']?.toString();
-      final dbBal = double.tryParse(w['balance'].toString()) ?? _balance;
-      final dbPin = w['pin_hash']?.toString();
-      final dbCode = w['account_barcode']?.toString();
-
-      List<String> loadedTx = [];
-      if (wId != null) {
-        final txRows = await client
-            .from('wallet_transactions')
-            .select()
-            .eq('wallet_id', wId)
-            .order('created_at', ascending: false);
-        loadedTx = txRows.map((r) {
-          final amt = double.tryParse(r['amount'].toString()) ?? 0;
-          final note = r['note']?.toString() ?? '';
-          return '${r['type']} • ${amt.toStringAsFixed(2)} ج.م${note.isNotEmpty ? " - $note" : ""}';
-        }).toList();
-      }
-
       if (!mounted) return;
       setState(() {
-        _walletId = wId;
-        _balance = dbBal;
-        if (dbCode != null && dbCode.isNotEmpty) _barcode = dbCode;
-        if (dbPin != null && dbPin.isNotEmpty) _pinHash = dbPin;
-        _walletHistory
-          ..clear()
-          ..addAll(loadedTx);
-      });
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _loadingWallet = false);
-    }
-  }
-
-  Future<void> _loadChatMessages() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('chat_messages')
-          .select()
-          .eq('thread_id', _activeThread)
-          .order('created_at', ascending: true);
-      if (!mounted) return;
-      setState(() {
-        _chatMessages
-          ..clear()
-          ..addAll(List>.from(rows));
+        _balance = double.tryParse(w!['balance'].toString()) ?? _balance;
+        _barcode = w['account_barcode']?.toString() ?? _barcode;
+        _pinHash = w['pin_hash']?.toString();
       });
     } catch (_) {}
   }
 
-  void _subscribeRealtimeChat() {
-    final client = Supabase.instance.client;
-    _chatChannel = client
-        .channel('public:chat_messages')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'chat_messages',
-          callback: (payload) {
-            final rec = payload.newRecord;
-            if (rec['thread_id']?.toString() == _activeThread && mounted) {
-              setState(() {
-                final exists = _chatMessages.any(
-                  (m) => m['id']?.toString() == rec['id']?.toString(),
-                );
-                if (!exists) _chatMessages.add(rec);
-              });
-            }
-          },
-        )
-        .subscribe();
+  Future<void> _pickMedia() async {
+    try {
+      if (_postMediaType == 'image') {
+        final f = await _picker.pickImage(source: ImageSource.gallery, imageQuality: 80);
+        if (f != null && mounted) setState(() => _pickedMedia = f);
+      } else if (_postMediaType == 'video') {
+        final f = await _picker.pickVideo(
+          source: ImageSource.gallery,
+          maxDuration: const Duration(minutes: 3),
+        );
+        if (f != null && mounted) setState(() => _pickedMedia = f);
+      }
+    } catch (e) {
+      _snack('تعذر اختيار الملف: $e');
+    }
   }
 
-  Future<void> _sendChatText(String text) async {
+  Future<void> _publishPost(String text) async {
     final clean = text.trim();
-    if (clean.isEmpty) return;
+    if (clean.isEmpty && _pickedMedia == null) {
+      _snack('اكتب نصاً أو اختر صورة أو فيديو');
+      return;
+    }
+
+    String? mediaUrl;
+    if (_pickedMedia != null) {
+      try {
+        final bytes = await _pickedMedia!.readAsBytes();
+        final ext = _pickedMedia!.name.split('.').last.toLowerCase();
+        final path = 'feed/${DateTime.now().millisecondsSinceEpoch}.$ext';
+        final mime = _postMediaType == 'video' ? 'video/$ext' : 'image/$ext';
+        await Supabase.instance.client.storage.from('media').uploadBinary(
+              path,
+              bytes,
+              fileOptions: FileOptions(contentType: mime, upsert: true),
+            );
+        mediaUrl = Supabase.instance.client.storage.from('media').getPublicUrl(path);
+      } catch (e) {
+        _snack('فشل رفع الملف على Storage: $e');
+        return;
+      }
+    }
+
     try {
-      final inserted = await Supabase.instance.client
-          .from('chat_messages')
+      final row = await Supabase.instance.client
+          .from('posts')
           .insert({
-            'thread_id': _activeThread,
-            'sender_phone': _userPhone,
-            'sender_name': _userName,
-            'message_type': 'text',
-            'content': clean,
+            'author_phone': _userPhone,
+            'author_name': _userName,
+            'media_type': _postMediaType,
+            'content': clean.isEmpty ? 'منشور وسائط' : clean,
+            'media_url': mediaUrl,
           })
           .select()
           .single();
       if (!mounted) return;
       setState(() {
-        final exists = _chatMessages.any(
-          (m) => m['id']?.toString() == inserted['id']?.toString(),
-        );
-        if (!exists) _chatMessages.add(inserted);
+        _posts.insert(0, row);
+        _pickedMedia = null;
       });
+      _snack('تم نشر المنشور بنجاح');
     } catch (e) {
-      _notify('تعذر إرسال الرسالة: $e');
+      _snack('تعذر نشر المنشور: $e');
     }
   }
 
   Future<void> _loadPosts() async {
-    setState(() => _loadingPosts = true);
     try {
       final rows = await Supabase.instance.client
           .from('posts')
@@ -242,105 +233,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           ..clear()
           ..addAll(List>.from(rows));
       });
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _loadingPosts = false);
-    }
-  }
-
-  Future<String?> _uploadSampleMediaToStorage(String mediaType) async {
-    try {
-      final ext = mediaType == 'video' ? 'mp4' : 'txt';
-      final path = 'posts/${DateTime.now().millisecondsSinceEpoch}.$ext';
-      final bytes = Uint8List.fromList(
-        utf8.encode('EG MASR $mediaType attachment uploaded at ${DateTime.now().toIso8601String()}'),
-      );
-      await Supabase.instance.client.storage.from('media').uploadBinary(
-            path,
-            bytes,
-            fileOptions: FileOptions(
-              contentType: mediaType == 'video' ? 'video/mp4' : 'text/plain',
-              upsert: true,
-            ),
-          );
-      return Supabase.instance.client.storage.from('media').getPublicUrl(path);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> _createPost({
-    required String mediaType,
-    required String content,
-    int durationSeconds = 0,
-  }) async {
-    final clean = content.trim();
-    if (clean.isEmpty) return;
-    if (mediaType == 'video' && (durationSeconds <= 0 || durationSeconds > 180)) {
-      _notify('مدة فيديو الموجز يجب أن تكون بين ثانية و3 دقائق (180 ثانية)');
-      return;
-    }
-
-    String? mediaUrl;
-    if (mediaType == 'image' || mediaType == 'video') {
-      mediaUrl = await _uploadSampleMediaToStorage(mediaType);
-    }
-
-    try {
-      final row = await Supabase.instance.client
-          .from('posts')
-          .insert({
-            'author_phone': _userPhone,
-            'author_name': _userName,
-            'media_type': mediaType,
-            'content': clean,
-            'media_url': mediaUrl,
-            'duration_seconds': durationSeconds,
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() => _posts.insert(0, row));
-      _notify('تم نشر المحتوى بنجاح');
-    } catch (e) {
-      _notify('تعذر النشر: $e');
-    }
-  }
-
-  Future<void> _toggleLike(Map<String, dynamic> post) async {
-    final id = post['id'];
-    final nextLikes = ((post['likes_count'] as int?) ?? 0) + 1;
-    try {
-      await Supabase.instance.client
-          .from('posts')
-          .update({'likes_count': nextLikes})
-          .eq('id', id);
-      if (!mounted) return;
-      setState(() => post['likes_count'] = nextLikes);
     } catch (_) {}
   }
 
-  Future<void> _addComment(String postId, String text) async {
-    final clean = text.trim();
-    if (clean.isEmpty) return;
-    try {
-      await Supabase.instance.client.from('post_comments').insert({
-        'post_id': postId,
-        'author_name': _userName,
-        'comment_text': clean,
-      });
-      if (!mounted) return;
-      setState(() {
-        _postComments.putIfAbsent(postId, () => []).add(clean);
-      });
-      _notify('تم إضافة التعليق');
-    } catch (e) {
-      _notify('تعذر إضافة التعليق: $e');
-    }
-  }
-
   Future<void> _loadBookings() async {
-    setState(() => _loadingBookings = true);
     try {
       final rows = await Supabase.instance.client
           .from('bookings')
@@ -353,477 +249,38 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           ..clear()
           ..addAll(List>.from(rows));
       });
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _loadingBookings = false);
-    }
+    } catch (_) {}
   }
 
-  Future<void> _createBooking({
-    required String category,
-    required String venueName,
-    required String dateStr,
-    required int guests,
-  }) async {
-    try {
-      final row = await Supabase.instance.client
-          .from('bookings')
-          .insert({
-            'user_phone': _userPhone,
-            'category': category,
-            'venue_name': venueName,
-            'booking_date': dateStr,
-            'guests_count': guests,
-            'status': 'confirmed',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() => _bookings.insert(0, row));
-      _notify('تم تأكيد الحجز وحفظه في قاعدة البيانات');
-    } catch (e) {
-      _notify('تعذر تأكيد الحجز: $e');
-    }
-  }
+  void _openVenuePreview(Map<String, dynamic> venue) {
+    final dateCtrl = TextEditingController(text: '2026-12-22');
+    final guestsCtrl = TextEditingController(text: '2');
+    final notesCtrl = TextEditingController();
 
-  Future<bool> _ensurePinVerified() async {
-    if (_pinHash == null) {
-      final ctrl = TextEditingController();
-      bool saved = false;
-      await showDialog(
-        context: context,
-        builder: (ctx) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            title: const Text('تعيين رقم سري (4 أرقام)'),
-            content: TextField(
-              controller: ctrl,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              obscureText: true,
-              decoration: const InputDecoration(border: OutlineInputBorder()),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-              ElevatedButton(
-                onPressed: () async {
-                  if (RegExp(r'^\d{4}$').hasMatch(ctrl.text.trim())) {
-                    final h = _hashPin(ctrl.text.trim());
-                    _pinHash = h;
-                    saved = true;
-                    try {
-                      await Supabase.instance.client
-                          .from('wallets')
-                          .update({'pin_hash': h})
-                          .eq('user_phone', _userPhone);
-                    } catch (_) {}
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  }
-                },
-                child: const Text('حفظ'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (!saved) return false;
-    }
-
-    final checkCtrl = TextEditingController();
-    bool ok = false;
-    await showDialog(
+    showDialog(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: const Text('تأكيد الرقم السري (4 أرقام)'),
-          content: TextField(
-            controller: checkCtrl,
-            keyboardType: TextInputType.number,
-            maxLength: 4,
-            obscureText: true,
-            decoration: const InputDecoration(border: OutlineInputBorder()),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-            ElevatedButton(
-              onPressed: () {
-                if (_hashPin(checkCtrl.text.trim()) == _pinHash) {
-                  ok = true;
-                  Navigator.pop(ctx);
-                } else {
-                  _notify('الرقم السري غير صحيح');
-                }
-              },
-              child: const Text('تأكيد'),
-            ),
-          ],
-        ),
-      ),
-    );
-    return ok;
-  }
-
-  Future<void> _transferFunds({
-    required String receiverPhone,
-    required double amount,
-  }) async {
-    final cleanReceiver = receiverPhone.trim();
-    if (cleanReceiver.isEmpty || amount <= 0) {
-      _notify('أدخل رقم المستلم ومبلغاً صحيحاً');
-      return;
-    }
-    final ok = await _ensurePinVerified();
-    if (!ok) return;
-
-    try {
-      final res = await Supabase.instance.client.rpc(
-        'transfer_wallet_balance',
-        params: {
-          'p_sender_phone': _userPhone,
-          'p_receiver_phone': cleanReceiver,
-          'p_amount': amount,
-          'p_note': 'تحويل عبر EG MASR',
-        },
-      );
-      if (res is Map && res['ok'] == true) {
-        await _loadWallet();
-        _notify('تم تحويل ${amount.toStringAsFixed(2)} ج.م إلى $cleanReceiver بنجاح');
-      } else {
-        _notify(res is Map ? (res['error']?.toString() ?? 'تعذر التحويل') : 'تعذر التحويل');
-      }
-    } catch (e) {
-      _notify('خطأ أثناء تنفيذ التحويل: $e');
-    }
-  }
-
-  Widget _buildChatTab() {
-    final msgCtrl = TextEditingController();
-    return Column(
-      children: [
-        SizedBox(
-          height: 54,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            children: _threads
-                .map(
-                  (th) => Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: ChoiceChip(
-                      label: Text(th),
-                      selected: _activeThread == th,
-                      onSelected: (_) {
-                        setState(() => _activeThread = th);
-                        _loadChatMessages();
-                      },
-                    ),
-                  ),
-                )
-                .toList(),
-          ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.all(12),
-            itemCount: _chatMessages.length,
-            itemBuilder: (_, i) {
-              final m = _chatMessages[i];
-              final mine = m['sender_phone']?.toString() == _userPhone;
-              return Align(
-                alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-                child: Card(
-                  color: mine ? const Color(0xFFDFF5EC) : Colors.white,
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          m['sender_name']?.toString() ?? 'مستخدم',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(m['content']?.toString() ?? ''),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: msgCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'اكتب رسالتك في الشات...',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton.filled(
-                style: IconButton.styleFrom(backgroundColor: primaryGreen),
-                onPressed: () {
-                  _sendChatText(msgCtrl.text);
-                  msgCtrl.clear();
-                },
-                icon: const Icon(Icons.send, color: Colors.white),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildFeedTab() {
-    final postCtrl = TextEditingController();
-    final secCtrl = TextEditingController(text: '90');
-    String mediaType = 'text';
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
+          title: Text('معاينة ${venue['category_ar']}: ${venue['name']}'),
+          content: SingleChildScrollView(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('نشر منشور أو صورة أو فيديو (حتى 3 دقائق)',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: mediaType,
-                  items: const [
-                    DropdownMenuItem(value: 'text', child: Text('بوست نصي')),
-                    DropdownMenuItem(value: 'image', child: Text('صورة')),
-                    DropdownMenuItem(value: 'video', child: Text('فيديو (بحد أقصى 180 ثانية)')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) mediaType = v;
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: postCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'اكتب المحتوى...',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: secCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'مدة الفيديو بالثواني (للفيديو فقط)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryGreen,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: () {
-                    final secs = int.tryParse(secCtrl.text.trim()) ?? 0;
-                    _createPost(
-                      mediaType: mediaType,
-                      content: postCtrl.text,
-                      durationSeconds: secs,
-                    );
-                    postCtrl.clear();
-                  },
-                  child: const Text('نشر الآن'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (_loadingPosts)
-          const Center(child: CircularProgressIndicator())
-        else
-          ..._posts.map((p) {
-            final pId = p['id']?.toString() ?? '';
-            final comments = _postComments[pId] ?? const [];
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${p['author_name'] ?? _userName} • ${p['media_type'] ?? 'text'}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(p['content']?.toString() ?? ''),
-                    if (p['media_url'] != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        'مرفق: ${p['media_url']}',
-                        style: const TextStyle(fontSize: 11, color: primaryGreen),
-                      ),
-                    ],
-                    Row(
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => _toggleLike(p),
-                          icon: const Icon(Icons.thumb_up_alt_outlined),
-                          label: Text('إعجاب (${p['likes_count'] ?? 0})'),
-                        ),
-                        TextButton.icon(
-                          onPressed: () {
-                            final cCtrl = TextEditingController();
-                            showDialog(
-                              context: context,
-                              builder: (ctx) => Directionality(
-                                textDirection: TextDirection.rtl,
-                                child: AlertDialog(
-                                  title: const Text('إضافة تعليق'),
-                                  content: TextField(controller: cCtrl),
-                                  actions: [
-                                    ElevatedButton(
-                                      onPressed: () {
-                                        _addComment(pId, cCtrl.text);
-                                        Navigator.pop(ctx);
-                                      },
-                                      child: const Text('إرسال'),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.comment_outlined),
-                          label: Text('تعليق (${comments.length})'),
-                        ),
-                      ],
-                    ),
-                    ...comments.map((c) => Text('• $c', style: const TextStyle(fontSize: 12))),
-                  ],
-                ),
-              ),
-            );
-          }),
-      ],
-    );
-  }
-
-  Widget _buildBookingsAndWalletTab() {
-    final receiverCtrl = TextEditingController();
-    final amountCtrl = TextEditingController();
-    final venueCtrl = TextEditingController(text: 'فندق النيل');
-    final dateCtrl = TextEditingController(text: '2026-12-20');
-    final guestsCtrl = TextEditingController(text: '2');
-    String category = 'hotel';
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(color: primaryGreen, borderRadius: BorderRadius.circular(16)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('رصيد المحفظة وتحويل الرصيد', style: TextStyle(color: Colors.white70)),
-                  IconButton(
-                    onPressed: _loadingWallet ? null : _loadWallet,
-                    icon: const Icon(Icons.refresh, color: Colors.white),
-                  ),
-                ],
-              ),
-              Text(
-                '${_balance.toStringAsFixed(2)} ج.م',
-                style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold),
-              ),
-              SelectableText(
-                'الباركود الفريد: $_barcode',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: receiverCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  filled: true,
-                  fillColor: Colors.white,
-                  hintText: 'رقم هاتف المستلم (مثال: 01063470854)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: amountCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  filled: true,
-                  fillColor: Colors.white,
-                  hintText: 'مبلغ التحويل بالجنيه المصري',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              ElevatedButton(
-                onPressed: () {
-                  final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
-                  _transferFunds(receiverPhone: receiverCtrl.text, amount: amt);
-                },
-                child: const Text('تنفيذ تحويل الرصيد'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('حجز فندق أو كافيه أو مطعم', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: category,
-                  items: const [
-                    DropdownMenuItem(value: 'hotel', child: Text('فندق')),
-                    DropdownMenuItem(value: 'cafe', child: Text('كافيه')),
-                    DropdownMenuItem(value: 'restaurant', child: Text('مطعم')),
-                    DropdownMenuItem(value: 'flight', child: Text('طيران')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) category = v;
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: venueCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'اسم الفندق أو الكافيه',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
+                Text(venue['offer'].toString(),
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: green)),
+                const SizedBox(height: 6),
+                Text(venue['details'].toString()),
+                const SizedBox(height: 4),
+                Text('التسعير التقريبي: ${venue['price_hint']}'),
+                const SizedBox(height: 10),
                 TextField(
                   controller: dateCtrl,
                   decoration: const InputDecoration(
                     labelText: 'تاريخ الحجز',
                     border: OutlineInputBorder(),
+                    isDense: true,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -833,75 +290,1057 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   decoration: const InputDecoration(
                     labelText: 'عدد الأفراد / الغرف',
                     border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: notesCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'ملاحظات إضافية',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+              onPressed: () async {
+                final guests = int.tryParse(guestsCtrl.text.trim()) ?? 1;
+                try {
+                  final row = await Supabase.instance.client
+                      .from('bookings')
+                      .insert({
+                        'user_phone': _userPhone,
+                        'category': venue['category'],
+                        'venue_name': venue['name'],
+                        'booking_date': dateCtrl.text.trim(),
+                        'guests_count': guests,
+                        'notes': notesCtrl.text.trim(),
+                        'status': 'confirmed',
+                      })
+                      .select()
+                      .single();
+                  if (mounted) {
+                    setState(() => _bookings.insert(0, row));
+                    _snack('تم تأكيد حجز ${venue['name']} وحفظه');
+                  }
+                } catch (e) {
+                  _snack('تعذر إتمام الحجز: $e');
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('تأكيد الحجز'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _loadPaymentMethods() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('payment_methods')
+          .select()
+          .eq('user_phone', _userPhone)
+          .order('created_at', ascending: false);
+      if (!mounted) return;
+      setState(() {
+        _paymentMethods
+          ..clear()
+          ..addAll(List>.from(rows));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _addPaymentMethod({
+    required String kind,
+    required String provider,
+    required String label,
+    String? last4,
+  }) async {
+    try {
+      final row = await Supabase.instance.client
+          .from('payment_methods')
+          .insert({
+            'user_phone': _userPhone,
+            'method_kind': kind,
+            'provider_name': provider,
+            'account_label': label,
+            'last4': last4,
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() => _paymentMethods.insert(0, row));
+      _snack('تم ربط $provider');
+    } catch (e) {
+      _snack('تعذر ربط وسيلة الدفع: $e');
+    }
+  }
+
+  Future<void> _deletePaymentMethod(String id) async {
+    try {
+      await Supabase.instance.client.from('payment_methods').delete().eq('id', id);
+      if (!mounted) return;
+      setState(() => _paymentMethods.removeWhere((m) => m['id']?.toString() == id));
+      _snack('تم حذف وسيلة الدفع');
+    } catch (_) {}
+  }
+
+  Future<void> _loadRides() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('rides')
+          .select()
+          .order('created_at', ascending: false);
+      if (!mounted) return;
+      setState(() {
+        _rides
+          ..clear()
+          ..addAll(List>.from(rows));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _requestRide(String pickup, String dropoff) async {
+    if (pickup.trim().isEmpty || dropoff.trim().isEmpty) {
+      _snack('أدخل نقطة الانطلاق والوجهة');
+      return;
+    }
+    try {
+      final row = await Supabase.instance.client
+          .from('rides')
+          .insert({
+            'rider_phone': _userPhone,
+            'ride_type': _rideType,
+            'pickup_location': pickup.trim(),
+            'dropoff_location': dropoff.trim(),
+            'status': 'searching',
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() => _rides.insert(0, row));
+      _snack('تم طلب مشوار (${_rideLabel(_rideType)})');
+    } catch (e) {
+      _snack('تعذر طلب المشوار: $e');
+    }
+  }
+
+  Future<void> _updateRideStatus(String rideId, String status) async {
+    try {
+      await Supabase.instance.client
+          .from('rides')
+          .update({'captain_phone': _userPhone, 'status': status})
+          .eq('id', rideId);
+      await _loadRides();
+      _snack('تم تحديث حالة المشوار: $status');
+    } catch (e) {
+      _snack('تعذر تحديث الحالة: $e');
+    }
+  }
+
+  String _rideLabel(String type) {
+    switch (type) {
+      case 'motorcycle':
+        return 'موتسيكل';
+      case 'car':
+        return 'ملاكي';
+      case 'quarter_truck':
+        return 'ربع نقل';
+      case 'jumbo':
+        return 'جامبو';
+      default:
+        return type;
+    }
+  }
+
+  Future<void> _loadServiceRequests() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('service_requests')
+          .select()
+          .eq('user_phone', _userPhone)
+          .order('created_at', ascending: false);
+      if (!mounted) return;
+      setState(() {
+        _serviceRequests
+          ..clear()
+          ..addAll(List>.from(rows));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _submitServiceRequest({
+    required String refNumber,
+    String? officeOrProvider,
+    String? appointmentDate,
+    double amount = 0,
+  }) async {
+    if (refNumber.trim().isEmpty) {
+      _snack('أدخل رقم الاشتراك / العداد أو الرقم القومي');
+      return;
+    }
+    try {
+      final row = await Supabase.instance.client
+          .from('service_requests')
+          .insert({
+            'user_phone': _userPhone,
+            'group_kind': _serviceKind,
+            'service_name': _serviceName,
+            'subscriber_or_national_id': refNumber.trim(),
+            'office_or_provider': officeOrProvider?.trim(),
+            'appointment_date': appointmentDate?.trim(),
+            'amount': amount,
+            'status': 'submitted',
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() => _serviceRequests.insert(0, row));
+      _snack('تم تسجيل طلب $_serviceName');
+    } catch (e) {
+      _snack('تعذر تسجيل الطلب: $e');
+    }
+  }
+
+  Future<void> _loadBusRoutes() async {
+    try {
+      final routes = await Supabase.instance.client
+          .from('bus_routes')
+          .select()
+          .order('created_at', ascending: false);
+      if (!mounted) return;
+      setState(() {
+        _busRoutes
+          ..clear()
+          ..addAll(List>.from(routes));
+        if (_selectedRouteId == null && _busRoutes.isNotEmpty) {
+          _selectedRouteId = _busRoutes.first['id']?.toString();
+        }
+      });
+      if (_selectedRouteId != null) {
+        await _loadBusDetails(_selectedRouteId!);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _addBusRoute({
+    required String busNumber,
+    required String orgName,
+    required String origin,
+    required String destination,
+  }) async {
+    if (busNumber.trim().isEmpty || orgName.trim().isEmpty) {
+      _snack('أدخل رقم الباص واسم الجهة');
+      return;
+    }
+    try {
+      final created = await Supabase.instance.client
+          .from('bus_routes')
+          .insert({
+            'bus_number': busNumber.trim(),
+            'org_name': orgName.trim(),
+            'origin': origin.trim().isEmpty ? 'نقطة الانطلاق' : origin.trim(),
+            'destination': destination.trim().isEmpty ? 'نقطة الوصول' : destination.trim(),
+          })
+          .select()
+          .single();
+      final newId = created['id']?.toString();
+      if (newId != null) {
+        await Supabase.instance.client.from('bus_route_stations').insert([
+          {'route_id': newId, 'station_name': 'المحطة 1', 'scheduled_time_label': '07:30 ص', 'stop_order': 1},
+          {'route_id': newId, 'station_name': 'المحطة 2', 'scheduled_time_label': '07:50 ص', 'stop_order': 2},
+        ]);
+      }
+      if (!mounted) return;
+      setState(() => _selectedRouteId = newId);
+      await _loadBusRoutes();
+      _snack('تم إضافة الباص رقم ${busNumber.trim()}');
+    } catch (e) {
+      _snack('تعذر إضافة الباص: $e');
+    }
+  }
+
+  Future<void> _loadBusDetails(String routeId) async {
+    try {
+      final stations = await Supabase.instance.client
+          .from('bus_route_stations')
+          .select()
+          .eq('route_id', routeId)
+          .order('stop_order', ascending: true);
+      final subs = await Supabase.instance.client
+          .from('bus_subscribers')
+          .select()
+          .eq('route_id', routeId)
+          .order('stop_order', ascending: true);
+      final notifs = await Supabase.instance.client
+          .from('bus_tracking_notifications')
+          .select()
+          .eq('route_id', routeId)
+          .order('event_timestamp', ascending: false);
+
+      if (!mounted) return;
+      setState(() {
+        _busStations
+          ..clear()
+          ..addAll(List>.from(stations));
+        _busSubscribers
+          ..clear()
+          ..addAll(List>.from(subs));
+        _busAlerts
+          ..clear()
+          ..addAll(notifs.map((n) => n['notification_text']?.toString() ?? ''));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _addSubscriber(String name, String phone, String stationName) async {
+    if (_selectedRouteId == null || name.trim().isEmpty || stationName.trim().isEmpty) {
+      _snack('اختر الباص وأدخل اسم المشترك ومحطته');
+      return;
+    }
+    final route = _busRoutes.firstWhere(
+      (r) => r['id']?.toString() == _selectedRouteId,
+      orElse: () => {'bus_number': ''},
+    );
+    try {
+      await Supabase.instance.client.from('bus_subscribers').insert({
+        'route_id': _selectedRouteId,
+        'bus_number': route['bus_number']?.toString() ?? '',
+        'subscriber_name': name.trim(),
+        'subscriber_phone': phone.trim(),
+        'station_name': stationName.trim(),
+        'stop_order': _busSubscribers.length + 1,
+      });
+      await _loadBusDetails(_selectedRouteId!);
+      _snack('تم تسجيل المشترك ومحطته');
+    } catch (e) {
+      _snack('تعذر تسجيل المشترك: $e');
+    }
+  }
+
+  Future<void> _markStationArrived(Map<String, dynamic> station) async {
+    if (_selectedRouteId == null) return;
+    final stId = station['id'];
+    final stName = station['station_name']?.toString() ?? 'محطة';
+    try {
+      await Supabase.instance.client
+          .from('bus_route_stations')
+          .update({'arrived_at': DateTime.now().toIso8601String()})
+          .eq('id', stId);
+      await Supabase.instance.client.from('bus_tracking_notifications').insert({
+        'route_id': _selectedRouteId,
+        'notification_text':
+            'وصول الباص إلى $stName في ${DateTime.now().hour}:${DateTime.now().minute.toString().padLeft(2, '0')}',
+      });
+      await _loadBusDetails(_selectedRouteId!);
+      _snack('تم تسجيل وصول الباص إلى $stName');
+    } catch (e) {
+      _snack('تعذر تسجيل الوصول: $e');
+    }
+  }
+
+  Widget _buildFeedAndBookingsTab() {
+    final ctrl = TextEditingController();
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('الموجز: نشر نص أو صورة أو فيديو (حتى 3 دقائق)',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _postMediaType,
+                  items: const [
+                    DropdownMenuItem(value: 'text', child: Text('منشور نصي')),
+                    DropdownMenuItem(value: 'image', child: Text('صورة من الجهاز')),
+                    DropdownMenuItem(value: 'video', child: Text('فيديو من الجهاز (حتى 3 دقائق)')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() {
+                        _postMediaType = v;
+                        _pickedMedia = null;
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                if (_postMediaType != 'text')
+                  OutlinedButton.icon(
+                    onPressed: _pickMedia,
+                    icon: const Icon(Icons.upload_file),
+                    label: Text(
+                      _pickedMedia == null ? 'اختيار ملف من الجهاز' : 'تم اختيار: ${_pickedMedia!.name}',
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: ctrl,
+                  decoration: const InputDecoration(
+                    hintText: 'اكتب منشورك...',
+                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 8),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryGreen,
-                    foregroundColor: Colors.white,
-                  ),
+                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
                   onPressed: () {
-                    final g = int.tryParse(guestsCtrl.text.trim()) ?? 1;
-                    _createBooking(
-                      category: category,
-                      venueName: venueCtrl.text.trim(),
-                      dateStr: dateCtrl.text.trim(),
-                      guests: g,
-                    );
+                    _publishPost(ctrl.text);
+                    ctrl.clear();
                   },
-                  child: const Text('تأكيد الحجز'),
+                  child: const Text('نشر'),
                 ),
               ],
             ),
           ),
         ),
         const SizedBox(height: 10),
-        if (_loadingBookings)
-          const Center(child: CircularProgressIndicator())
-        else
-          ..._bookings.map(
-            (b) => Card(
-              child: ListTile(
-                leading: const Icon(Icons.hotel, color: primaryGreen),
-                title: Text('${b['venue_name']} (${b['category']})'),
-                subtitle: Text('التاريخ: ${b['booking_date']} • العدد: ${b['guests_count']}'),
-                trailing: Text(b['status']?.toString() ?? 'confirmed'),
+        const Text(
+          'معاينة وحجز الفنادق والمطاعم والكافيهات:',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        ),
+        ..._venues.map(
+          (v) => Card(
+            child: ListTile(
+              leading: const Icon(Icons.storefront, color: green),
+              title: Text('${v['name']} (${v['category_ar']})'),
+              subtitle: Text('${v['offer']} • ${v['price_hint']}'),
+              trailing: ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                onPressed: () => _openVenuePreview(v),
+                child: const Text('معاينة وحجز'),
               ),
             ),
           ),
+        ),
+        if (_bookings.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          const Text('حجوزاتي:', style: TextStyle(fontWeight: FontWeight.bold)),
+          ..._bookings.map(
+            (b) => Card(
+              child: ListTile(
+                title: Text('${b['venue_name']} • ${b['booking_date']}'),
+                subtitle: Text('العدد: ${b['guests_count']} • الحالة: ${b['status']}'),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
-        const Text('سجل حركات المحفظة:', style: TextStyle(fontWeight: FontWeight.bold)),
-        ..._walletHistory.map((h) => Card(child: ListTile(title: Text(h)))),
+        ..._posts.map((p) {
+          final url = p['media_url']?.toString();
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${p['author_name'] ?? _userName} • ${p['media_type'] ?? 'text'}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(p['content']?.toString() ?? ''),
+                  if (url != null && url.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    if (p['media_type'] == 'image')
+                      Image.network(
+                        url,
+                        height: 180,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Text(url),
+                      )
+                    else
+                      SelectableText('رابط الملف: $url', style: const TextStyle(fontSize: 12, color: green)),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildWalletRidesAndServicesTab() {
+    String walletProvider = 'فودافون كاش';
+    final walletPhoneCtrl = TextEditingController();
+    String cardBrand = 'visa';
+    final cardNumCtrl = TextEditingController();
+    final pickupCtrl = TextEditingController();
+    final dropoffCtrl = TextEditingController();
+    final refCtrl = TextEditingController();
+    final officeCtrl = TextEditingController();
+    final dateCtrl = TextEditingController(text: '2026-12-25');
+    final amountCtrl = TextEditingController(text: '150');
+
+    const billList = ['إنترنت', 'كهرباء', 'مياه', 'غاز'];
+    const govList = [
+      'منصة مصر الرقمية',
+      'حجز الشهر العقاري',
+      'المرور',
+      'السجل المدني',
+      'التموين',
+      'التأمينات والضرائب',
+    ];
+    final currentServices = _serviceKind == 'bill' ? billList : govList;
+    if (!currentServices.contains(_serviceName)) {
+      _serviceName = currentServices.first;
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          color: green,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('الرصيد والباركود', style: TextStyle(color: Colors.white70)),
+                Text(
+                  '${_balance.toStringAsFixed(2)} ج.م',
+                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                SelectableText('الباركود: $_barcode', style: const TextStyle(color: Colors.white, fontSize: 12)),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('ربط محفظة إلكترونية أو بطاقة بنكية', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: walletProvider,
+                  items: const [
+                    DropdownMenuItem(value: 'فودافون كاش', child: Text('فودافون كاش')),
+                    DropdownMenuItem(value: 'اتصالات كاش', child: Text('اتصالات كاش')),
+                    DropdownMenuItem(value: 'أورانج كاش', child: Text('أورانج كاش')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) walletProvider = v;
+                  },
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: walletPhoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          hintText: 'رقم المحفظة',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        if (walletPhoneCtrl.text.trim().length >= 11) {
+                          _addPaymentMethod(
+                            kind: 'mobile_wallet',
+                            provider: walletProvider,
+                            label: walletPhoneCtrl.text.trim(),
+                          );
+                          walletPhoneCtrl.clear();
+                        }
+                      },
+                      child: const Text('ربط المحفظة'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: cardBrand,
+                  items: const [
+                    DropdownMenuItem(value: 'visa', child: Text('Visa')),
+                    DropdownMenuItem(value: 'mastercard', child: Text('Mastercard')),
+                    DropdownMenuItem(value: 'meeza', child: Text('ميزة')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) cardBrand = v;
+                  },
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: cardNumCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          hintText: 'رقم البطاقة البنكية',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        final digits = cardNumCtrl.text.replaceAll(RegExp(r'\D'), '');
+                        if (digits.length >= 4) {
+                          final last4 = digits.substring(digits.length - 4);
+                          _addPaymentMethod(
+                            kind: 'bank_card',
+                            provider: cardBrand.toUpperCase(),
+                            label: '•••• $last4',
+                            last4: last4,
+                          );
+                          cardNumCtrl.clear();
+                        }
+                      },
+                      child: const Text('ربط البطاقة'),
+                    ),
+                  ],
+                ),
+                const Divider(),
+                ..._paymentMethods.map(
+                  (m) => ListTile(
+                    dense: true,
+                    title: Text('${m['provider_name']} - ${m['account_label']}'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete, color: Colors.red),
+                      onPressed: () => _deletePaymentMethod(m['id'].toString()),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('طلب مشوار (كل نوع منفصل بدون تكرار)', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _rideType,
+                  items: const [
+                    DropdownMenuItem(value: 'motorcycle', child: Text('موتسيكل')),
+                    DropdownMenuItem(value: 'car', child: Text('ملاكي')),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text('ربع نقل')),
+                    DropdownMenuItem(value: 'jumbo', child: Text('جامبو')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _rideType = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: pickupCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'من أين؟',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: dropoffCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'إلى أين؟',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                  onPressed: () {
+                    _requestRide(pickupCtrl.text, dropoffCtrl.text);
+                    pickupCtrl.clear();
+                    dropoffCtrl.clear();
+                  },
+                  child: Text('طلب ${_rideLabel(_rideType)}'),
+                ),
+                const Divider(),
+                ..._rides.map(
+                  (r) => ListTile(
+                    dense: true,
+                    title: Text(
+                      '${_rideLabel(r['ride_type']?.toString() ?? '')}: ${r['pickup_location']} ← ${r['dropoff_location']}',
+                    ),
+                    subtitle: Text('الحالة: ${r['status']}'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'الفواتير والخدمات الحكومية (مصر الرقمية والشهر العقاري)',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _serviceKind,
+                  items: const [
+                    DropdownMenuItem(value: 'bill', child: Text('فواتير: إنترنت / كهرباء / مياه / غاز')),
+                    DropdownMenuItem(value: 'gov_service', child: Text('خدمات حكومية وحجز مواعيد')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() {
+                        _serviceKind = v;
+                        _serviceName = v == 'bill' ? billList.first : govList.first;
+                      });
+                    }
+                  },
+                ),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: _serviceName,
+                  items: currentServices
+                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _serviceName = v);
+                  },
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'رقم الاشتراك / العداد أو الرقم القومي',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: officeCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'فرع الشهر العقاري أو المزود (اختياري)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_serviceKind == 'bill')
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'قيمة الفاتورة (ج.م)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  )
+                else
+                  TextField(
+                    controller: dateCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'تاريخ الموعد',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                  onPressed: () {
+                    final amt = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                    _submitServiceRequest(
+                      refNumber: refCtrl.text,
+                      officeOrProvider: officeCtrl.text,
+                      appointmentDate: _serviceKind == 'gov_service' ? dateCtrl.text : null,
+                      amount: _serviceKind == 'bill' ? amt : 0,
+                    );
+                    refCtrl.clear();
+                    officeCtrl.clear();
+                  },
+                  child: const Text('تسجيل الفاتورة / الخدمة الحكومية'),
+                ),
+                const Divider(),
+                ..._serviceRequests.map(
+                  (sr) => ListTile(
+                    dense: true,
+                    title: Text('${sr['service_name']} • ${sr['subscriber_or_national_id']}'),
+                    subtitle: Text(
+                      'الحالة: ${sr['status']}${sr['appointment_date'] != null ? " • موعد: ${sr['appointment_date']}" : ""}',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCaptainAndBusTab() {
+    final busNumCtrl = TextEditingController();
+    final busOrgCtrl = TextEditingController();
+    final subNameCtrl = TextEditingController();
+    final subPhoneCtrl = TextEditingController();
+    final subStationCtrl = TextEditingController();
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('بوابة الكابتن', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                SwitchListTile(
+                  title: Text(_captainOnline ? 'متصل لاستقبال الطلبات' : 'غير متصل'),
+                  value: _captainOnline,
+                  onChanged: (v) => setState(() => _captainOnline = v),
+                ),
+                DropdownButtonFormField<String>(
+                  value: _captainVehicle,
+                  items: const [
+                    DropdownMenuItem(value: 'motorcycle', child: Text('مركبة الكابتن: موتسيكل')),
+                    DropdownMenuItem(value: 'car', child: Text('مركبة الكابتن: ملاكي')),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text('مركبة الكابتن: ربع نقل')),
+                    DropdownMenuItem(value: 'jumbo', child: Text('مركبة الكابتن: جامبو')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _captainVehicle = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                ..._rides.where((r) => r['status'] != 'completed').map(
+                      (r) => Card(
+                        color: const Color(0xFFF4FBF8),
+                        child: ListTile(
+                          title: Text(
+                            '${_rideLabel(r['ride_type']?.toString() ?? '')} • ${r['pickup_location']} ← ${r['dropoff_location']}',
+                          ),
+                          subtitle: Text('الحالة: ${r['status']}'),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (r['status'] == 'searching')
+                                ElevatedButton(
+                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'accepted'),
+                                  child: const Text('قبول'),
+                                ),
+                              if (r['status'] == 'accepted')
+                                ElevatedButton(
+                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'in_progress'),
+                                  child: const Text('بدء'),
+                                ),
+                              if (r['status'] == 'in_progress')
+                                ElevatedButton(
+                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'completed'),
+                                  child: const Text('إنهاء'),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'تتبع الباص برقم الباص + المشتركين ومحطاتهم',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: busNumCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'رقم الباص (مثال: BUS-101)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: busOrgCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم الشركة أو المدرسة',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                  onPressed: () {
+                    _addBusRoute(
+                      busNumber: busNumCtrl.text,
+                      orgName: busOrgCtrl.text,
+                      origin: 'محطة البداية',
+                      destination: 'الوجهة النهائية',
+                    );
+                    busNumCtrl.clear();
+                    busOrgCtrl.clear();
+                  },
+                  child: const Text('إضافة الباص'),
+                ),
+                const SizedBox(height: 10),
+                if (_busRoutes.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    value: _selectedRouteId,
+                    decoration: const InputDecoration(
+                      labelText: 'اختر رقم الباص لمتابعته وحده',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _busRoutes
+                        .map(
+                          (b) => DropdownMenuItem(
+                            value: b['id']?.toString(),
+                            child: Text('باص رقم ${b['bus_number'] ?? '-'} • ${b['org_name'] ?? ''}'),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() => _selectedRouteId = v);
+                        _loadBusDetails(v);
+                      }
+                    },
+                  ),
+                const SizedBox(height: 10),
+                const Text('المحطات:', style: TextStyle(fontWeight: FontWeight.bold)),
+                ..._busStations.map(
+                  (st) => ListTile(
+                    dense: true,
+                    title: Text('${st['station_name']} (${st['scheduled_time_label'] ?? ''})'),
+                    subtitle: Text(st['arrived_at'] == null ? 'لم يصل بعد' : 'وصل: ${st['arrived_at']}'),
+                    trailing: st['arrived_at'] == null
+                        ? ElevatedButton(
+                            onPressed: () => _markStationArrived(st),
+                            child: const Text('تأكيد الوصول'),
+                          )
+                        : const Icon(Icons.check_circle, color: green),
+                  ),
+                ),
+                const Divider(),
+                const Text(
+                  'إضافة مشترك في هذا الباص وتحديد محطته الخاصة:',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: subNameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم المشترك',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: subPhoneCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'هاتف المشترك',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: subStationCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'اسم المحطة الخاصة بالمشترك',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ElevatedButton(
+                  onPressed: () {
+                    _addSubscriber(subNameCtrl.text, subPhoneCtrl.text, subStationCtrl.text);
+                    subNameCtrl.clear();
+                    subPhoneCtrl.clear();
+                    subStationCtrl.clear();
+                  },
+                  child: const Text('إضافة المشترك'),
+                ),
+                const SizedBox(height: 8),
+                const Text('المشتركون المسجلون في الباص:', style: TextStyle(fontWeight: FontWeight.bold)),
+                ..._busSubscribers.map(
+                  (s) => ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.person_pin_circle, color: green),
+                    title: Text('${s['subscriber_name']}'),
+                    subtitle: Text(
+                      'محطته الخاصة: ${s['station_name']} • هاتف: ${s['subscriber_phone'] ?? '-'}',
+                    ),
+                  ),
+                ),
+                if (_busAlerts.isNotEmpty) ...[
+                  const Divider(),
+                  const Text('إشعارات المحطات:', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ..._busAlerts.map((a) => Text('• $a', style: const TextStyle(fontSize: 12))),
+                ],
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final tabs = [
-      _buildChatTab(),
-      _buildFeedTab(),
-      _buildBookingsAndWalletTab(),
-    ];
-
+    final pages = [_buildFeedAndBookingsTab(), _buildWalletRidesAndServicesTab(), _buildCaptainAndBusTab()];
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('EG MASR'),
-          backgroundColor: primaryGreen,
+          backgroundColor: green,
           foregroundColor: Colors.white,
         ),
-        body: tabs[_tabIndex],
+        body: pages[_tab],
         bottomNavigationBar: BottomNavigationBar(
-          currentIndex: _tabIndex,
-          selectedItemColor: primaryGreen,
-          onTap: (i) => setState(() => _tabIndex = i),
+          currentIndex: _tab,
+          selectedItemColor: green,
+          onTap: (i) => setState(() => _tab = i),
           items: const [
-            BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'الشات'),
-            BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'الموجز'),
-            BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet), label: 'المحفظة والحجز'),
+            BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'الموجز والحجز'),
+            BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet), label: 'المحفظة والخدمات'),
+            BottomNavigationBarItem(icon: Icon(Icons.directions_bus), label: 'الكابتن والباص'),
           ],
         ),
       ),
