@@ -1572,4 +1572,179 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         const SizedBox(height: 10),
         ..._companies.map(
           (c) {
-            final approved = c.status
+            final approved = c.status == CompanyApprovalStatus.approved;
+            return Card(
+              child: ListTile(
+                title: Text('${c.companyName} (${approved ? "معتمدة" : "بانتظار موافقة الأدمن"})'),
+                subtitle: Text(
+                  'العنوان: ${c.address} | الضريبي: ${c.taxNumber} | المسؤول: ${c.managerName}',
+                ),
+                trailing: approved
+                    ? const Icon(Icons.verified, color: primaryGreen)
+                    : ElevatedButton(
+                        onPressed: () {
+                          setState(() => c.status = CompanyApprovalStatus.approved);
+                          _showSnack('تمت موافقة الأدمن وتفعيل خدمات الشركة وتتبع الباص');
+                        },
+                        child: const Text('موافقة الأدمن'),
+                      ),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'خدمة تتبع الباص (للشركات والمدارس):',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        ),
+        ..._busLines.map(
+          (b) => Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(b.orgName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text('الانطلاق: ${b.origin} - الوصول: ${b.destination}'),
+                  Text('وسيلة التتبع: ${b.trackerDeviceLabel}'),
+                  const Divider(),
+                  ...b.stations.map(
+                    (st) => ListTile(
+                      dense: true,
+                      title: Text('${st.name} (الموعد: ${st.scheduledTime})'),
+                      subtitle: Text(
+                        st.arrivedAt == null
+                            ? 'لم يصل بعد'
+                            : 'وصل في: ${_formatDateTime(st.arrivedAt!)}',
+                      ),
+                      trailing: st.arrivedAt == null
+                          ? ElevatedButton(
+                              onPressed: () {
+                                final now = DateTime.now();
+                                setState(() {
+                                  st.arrivedAt = now;
+                                  _adminAndOrgAlerts.insert(
+                                    0,
+                                    'إشعار لحظي: وصول الباص إلى (${st.name}) بتاريخ ${_formatDateTime(now)}',
+                                  );
+                                });
+                                _showSnack('وصل إشعار وصول الباص إلى ${st.name}');
+                              },
+                              child: const Text('تأكيد وصول المحطة'),
+                            )
+                          : const Icon(Icons.check_circle, color: primaryGreen),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryGreen,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () {
+                      final now = DateTime.now();
+                      setState(() {
+                        b.finalArrivalAt = now;
+                        _adminAndOrgAlerts.insert(
+                          0,
+                          'تم الوصول إلى (${b.destination}) بتاريخ ${_formatDateTime(now)}',
+                        );
+                      });
+                      _showSnack('تم الوصول إلى نقطة الوصول (${_formatDateTime(now)})');
+                    },
+                    icon: const Icon(Icons.flag),
+                    label: Text(
+                      b.finalArrivalAt == null
+                          ? 'تسجيل الوصول النهائي'
+                          : 'تم الوصول: ${_formatDateTime(b.finalArrivalAt!)}',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_adminAndOrgAlerts.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          const Text('إشعارات المحطات والوصول:', style: TextStyle(fontWeight: FontWeight.bold)),
+          ..._adminAndOrgAlerts.map(
+            (a) => Card(
+              color: const Color(0xFFE9F5F0),
+              child: ListTile(leading: const Icon(Icons.notifications_active), title: Text(a)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'الحساب الشخصي (هاتف / Gmail) وصلاحيات الوصول',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text('الاسم: $_userName | الهاتف: $_userPhone | Gmail: $_userEmail'),
+                SwitchListTile(
+                  title: const Text('صلاحية الوصول للصور'),
+                  value: _permissions.photosAccess,
+                  onChanged: (v) => setState(() => _permissions.photosAccess = v),
+                ),
+                SwitchListTile(
+                  title: const Text('صلاحية الوصول لأرقام الهاتف وجهات الاتصال'),
+                  value: _permissions.contactsAccess,
+                  onChanged: (v) => setState(() => _permissions.contactsAccess = v),
+                ),
+                SwitchListTile(
+                  title: const Text('صلاحية فتح والوصول للروابط (لينكات)'),
+                  value: _permissions.linksAccess,
+                  onChanged: (v) => setState(() => _permissions.linksAccess = v),
+                ),
+                SwitchListTile(
+                  title: const Text('صلاحية الوصول للموقع الجغرافي'),
+                  value: _permissions.locationAccess,
+                  onChanged: (v) => setState(() => _permissions.locationAccess = v),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = [
+      _buildChatTab(),
+      _buildFeedTab(),
+      _buildWalletAndServicesTab(),
+      _buildCompaniesBusAndAccountTab(),
+    ];
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('EG MASR'),
+          backgroundColor: primaryGreen,
+          foregroundColor: Colors.white,
+        ),
+        body: tabs[_currentIndex],
+        bottomNavigationBar: BottomNavigationBar(
+          type: BottomNavigationBarType.fixed,
+          currentIndex: _currentIndex,
+          selectedItemColor: primaryGreen,
+          onTap: (i) => setState(() => _currentIndex = i),
+          items: const [
+            BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'الشات'),
+            BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'الموجز'),
+            BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet), label: 'المحفظة'),
+            BottomNavigationBarItem(icon: Icon(Icons.business_center), label: 'الشركات والحساب'),
+          ],
+        ),
+      ),
+    );
+  }
+}
