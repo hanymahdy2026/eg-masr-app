@@ -85,7 +85,7 @@ class ChatMessageModel {
   final ChatMessageKind kind;
   final String? textOrCaption;
   final String? fileName;
-  final Duration? videoDuration; // بحد أقصى 3 ساعات
+  final Duration? videoDuration;
   final Duration? voiceDuration;
   final double? latitude;
   final double? longitude;
@@ -119,7 +119,7 @@ class ChatMessageModel {
 class FeedPostItem {
   final String id;
   final String author;
-  final String mediaType; // 'بوست' | 'صورة' | 'فيديو (حتى 3 دقائق)'
+  final String mediaType;
   final String content;
   int likes;
   int shares;
@@ -170,11 +170,11 @@ class BusStationStop {
 
 class BusLineItem {
   final String id;
-  final String orgName; // شركة أو مدرسة
+  final String orgName;
   final bool isSchool;
   final String origin;
   final String destination;
-  final String trackerDeviceLabel; // هاتف في الباص أو جهاز GPS
+  final String trackerDeviceLabel;
   final List<BusStationStop> stations;
   DateTime? finalArrivalAt;
 
@@ -201,19 +201,16 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   static const Color primaryGreen = Color(0xFF006A4E);
   int _currentIndex = 0;
 
-  // الحساب والباركود الفريد
-  String _userName = 'هاني مهدي';
-  String _userPhone = '01012055498';
-  String _userEmail = 'h27n4y200@gmail.com';
+  final String _userName = 'هاني مهدي';
+  final String _userPhone = '01012055498';
+  final String _userEmail = 'h27n4y200@gmail.com';
   late String _uniqueAccountBarcode;
   final PersonalAppPermissions _permissions = PersonalAppPermissions();
 
-  // الأصدقاء وجهات الاتصال والحظر
   final List<String> _friends = ['أحمد حسن', 'سارة محمود', 'كريم طارق'];
   final List<String> _phoneContacts = ['01063470854', '01122334455', '01298765432'];
   final List<String> _blockedUsers = [];
 
-  // المحفظة وربط Supabase
   final SupabaseWalletService _walletService = SupabaseWalletService();
   String? _walletId;
   double _walletBalance = 1250.00;
@@ -225,12 +222,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   ];
   final List<String> _walletTransactions = [];
 
-  // الشات والجروبات
   late final List<ChatThreadModel> _threads;
   late String _selectedThreadId;
   final List<ChatMessageModel> _messages = [];
 
-  // الموجز (بحد أقصى 3 دقائق للفيديو)
   final List<FeedPostItem> _feedPosts = [
     FeedPostItem(
       id: 'p1',
@@ -243,7 +238,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     ),
   ];
 
-  // الشركات وتتبع الباصات (للشركات والمدارس)
   final List<CompanyAccountItem> _companies = [
     CompanyAccountItem(
       id: 'c1',
@@ -361,9 +355,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           }
         });
       }
-    } catch (_) {
-      // يعمل محلياً إذا لم تتوفر الجداول بعد
-    }
+    } catch (_) {}
   }
 
   String _generateUniqueBarcode(String phone) {
@@ -471,7 +463,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     return ok;
   }
 
-  // ==================== تبويب 0: الشات والجروبات ====================
   Widget _buildChatTab() {
     final currentMessages = _messages.where((m) => m.threadId == _selectedThreadId).toList();
     final textCtrl = TextEditingController();
@@ -492,16 +483,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             thread.lastMessagePreview = '📎 ملف: ${msg.fileName ?? 'مستند'}';
             break;
           case ChatMessageKind.video:
-            thread.lastMessagePreview =
-                '🎬 فيديو (${msg.videoDuration?.inMinutes ?? 1} د)';
+            thread.lastMessagePreview = '🎬 فيديو (${msg.videoDuration?.inMinutes ?? 1} د)';
             break;
           case ChatMessageKind.location:
             thread.lastMessagePreview =
                 '📍 موقع: (${msg.latitude?.toStringAsFixed(4)}, ${msg.longitude?.toStringAsFixed(4)})';
             break;
           case ChatMessageKind.voiceNote:
-            thread.lastMessagePreview =
-                '🎤 ريكورد (${msg.voiceDuration?.inSeconds ?? 15} ث)';
+            thread.lastMessagePreview = '🎤 ريكورد (${msg.voiceDuration?.inSeconds ?? 15} ث)';
             break;
         }
       });
@@ -756,8 +745,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
               } else if (m.kind == ChatMessageKind.file) {
                 bodyText = '📎 ملف: ${m.fileName ?? "مستند.pdf"}';
               } else if (m.kind == ChatMessageKind.video) {
-                bodyText =
-                    '🎬 فيديو (${m.videoDuration?.inMinutes ?? 0} دقيقة - بحد أقصى 3 ساعات)';
+                bodyText = '🎬 فيديو (${m.videoDuration?.inMinutes ?? 0} دقيقة - بحد أقصى 3 ساعات)';
               } else if (m.kind == ChatMessageKind.location) {
                 bodyText =
                     '📍 موقع جغرافي: (${m.latitude?.toStringAsFixed(4)}, ${m.longitude?.toStringAsFixed(4)})';
@@ -922,7 +910,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  // ==================== تبويب 1: الموجز والأصدقاء والحظر ====================
   Widget _buildFeedTab() {
     final postCtrl = TextEditingController();
     String selectedMedia = 'بوست';
@@ -1127,7 +1114,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  // ==================== تبويب 2: المحفظة والباركود والخدمات والحجوزات والتوصيل ====================
   Widget _buildWalletAndServicesTab() {
     final amountCtrl = TextEditingController();
     String walletProvider = 'فودافون كاش';
@@ -1465,7 +1451,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  // ==================== تبويب 3: الشركات وتتبع الباصات والحساب والصلاحيات ====================
   Widget _buildCompaniesBusAndAccountTab() {
     final nameCtrl = TextEditingController();
     final addrCtrl = TextEditingController();
