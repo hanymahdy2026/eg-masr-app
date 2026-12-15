@@ -1073,8 +1073,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${p.author} • ${p.mediaType}',
-                      style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(
+                    '${p.author} • ${p.mediaType}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                   const SizedBox(height: 6),
                   Text(p.content),
                   const SizedBox(height: 8),
@@ -1515,4 +1517,59 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 ),
                 const SizedBox(height: 8),
                 TextField(
-                  controller
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'اسم الشركة', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: addrCtrl,
+                  decoration: const InputDecoration(labelText: 'العنوان', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: taxCtrl,
+                  decoration: const InputDecoration(labelText: 'الرقم الضريبي', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: mgrCtrl,
+                  decoration: const InputDecoration(labelText: 'المسؤول من الشركة', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: phoneCtrl,
+                  decoration: const InputDecoration(labelText: 'رقم التواصل', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryGreen,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    if (nameCtrl.text.trim().isEmpty || taxCtrl.text.trim().isEmpty) return;
+                    setState(() {
+                      _companies.add(
+                        CompanyAccountItem(
+                          id: 'c_${DateTime.now().millisecondsSinceEpoch}',
+                          companyName: nameCtrl.text.trim(),
+                          address: addrCtrl.text.trim(),
+                          taxNumber: taxCtrl.text.trim(),
+                          managerName: mgrCtrl.text.trim(),
+                          contactPhone: phoneCtrl.text.trim(),
+                          status: CompanyApprovalStatus.pending,
+                        ),
+                      );
+                    });
+                    _showSnack('تم إرسال طلب تسجيل الشركة؛ بانتظار موافقة الأدمن');
+                  },
+                  child: const Text('إرسال طلب تسجيل الشركة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        ..._companies.map(
+          (c) {
+            final approved = c.status
