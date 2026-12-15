@@ -60,10 +60,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _postMediaUrlCtrl = TextEditingController();
   String _postMediaType = 'text';
   String _postFilter = 'all';
-  final List> _posts = >[];
-  final Set<String> _likedPostIds = <String>{};
+  final List> _posts = [];
+  final Set<String> _likedPostIds = {};
 
-  final List> _venues = >[
+  final List> _venues = [
     {
       'category': 'hotel',
       'name_ar': 'فندق النيل الذهبي',
@@ -101,7 +101,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       'rate_amount': 220.0,
     },
   ];
-  final List> _bookings = >[];
+  final List> _bookings = [];
 
   String _walletProvider = 'Vodafone Cash';
   final TextEditingController _walletPhoneCtrl = TextEditingController();
@@ -109,14 +109,14 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _cardNumCtrl = TextEditingController();
   final TextEditingController _topupAmountCtrl = TextEditingController(text: '250');
   String _selectedPaySource = 'wallet_balance';
-  final List> _paymentMethods = >[];
-  final List> _transactions = >[];
+  final List> _paymentMethods = [];
+  final List> _transactions = [];
 
   String _rideType = 'motorcycle';
   final TextEditingController _pickupCtrl = TextEditingController();
   final TextEditingController _dropoffCtrl = TextEditingController();
   final TextEditingController _distanceKmCtrl = TextEditingController(text: '10');
-  final List> _rides = >[];
+  final List> _rides = [];
 
   String _serviceKind = 'bill';
   String _serviceName = 'Internet';
@@ -124,7 +124,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _officeCtrl = TextEditingController();
   final TextEditingController _dateCtrl = TextEditingController(text: '2026-12-25');
   final TextEditingController _amountCtrl = TextEditingController(text: '150');
-  final List> _serviceRequests = >[];
+  final List> _serviceRequests = [];
 
   bool _captainOnline = false;
   String _captainVehicle = 'car';
@@ -136,11 +136,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _subPhoneCtrl = TextEditingController();
   final TextEditingController _subStationCtrl = TextEditingController();
 
-  final List> _busRoutes = >[];
+  final List> _busRoutes = [];
   String? _selectedRouteId;
-  final List> _busStations = >[];
-  final List> _busSubscribers = >[];
-  final List<String> _busAlerts = <String>[];
+  final List> _busStations = [];
+  final List> _busSubscribers = [];
+  final List<String> _busAlerts = [];
 
   @override
   void initState() {
@@ -170,6 +170,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     _subPhoneCtrl.dispose();
     _subStationCtrl.dispose();
     super.dispose();
+  }
+
+  List> _toMapList(dynamic raw) {
+    if (raw is! List) return [];
+    return raw.map((item) => Map<String, dynamic>.from(item as Map)).toList();
   }
 
   String _genBarcode(String phone) {
@@ -283,7 +288,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             .select()
             .eq('wallet_id', wId)
             .order('created_at', ascending: false);
-        txRows = List>.from(rawTx);
+        txRows = _toMapList(rawTx);
       }
       if (!mounted) return;
       setState(() {
@@ -325,7 +330,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       if (!mounted) return;
       setState(() {
         _balance = newBal;
-        _transactions.insert(0, tx);
+        _transactions.insert(0, Map<String, dynamic>.from(tx));
       });
     } else if (mounted) {
       setState(() {
@@ -379,7 +384,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .single();
       if (!mounted) return;
       setState(() {
-        _posts.insert(0, row);
+        _posts.insert(0, Map<String, dynamic>.from(row));
         _postTextCtrl.clear();
         _postMediaUrlCtrl.clear();
       });
@@ -399,7 +404,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _posts
           ..clear()
-          ..addAll(List>.from(rows));
+          ..addAll(_toMapList(rows));
       });
     } catch (_) {}
   }
@@ -415,7 +420,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _bookings
           ..clear()
-          ..addAll(List>.from(rows));
+          ..addAll(_toMapList(rows));
       });
     } catch (_) {}
   }
@@ -519,7 +524,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                       .select()
                       .single();
                   if (mounted) {
-                    setState(() => _bookings.insert(0, row));
+                    setState(() => _bookings.insert(0, Map<String, dynamic>.from(row)));
                     _snack('${_t("تم تأكيد حجز", "Booking confirmed")}: $venueName');
                   }
                 } catch (e) {
@@ -546,7 +551,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _paymentMethods
           ..clear()
-          ..addAll(List>.from(rows));
+          ..addAll(_toMapList(rows));
       });
     } catch (_) {}
   }
@@ -570,7 +575,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .select()
           .single();
       if (!mounted) return;
-      setState(() => _paymentMethods.insert(0, row));
+      setState(() => _paymentMethods.insert(0, Map<String, dynamic>.from(row)));
       _snack('${_t("تم ربط", "Linked")} $provider');
     } catch (e) {
       _snack('${_t("تعذر الربط", "Link error")}: $e');
@@ -599,7 +604,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _rides
           ..clear()
-          ..addAll(List>.from(rows));
+          ..addAll(_toMapList(rows));
       });
     } catch (_) {}
   }
@@ -627,7 +632,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .single();
       if (!mounted) return;
       setState(() {
-        _rides.insert(0, {...row, 'estimated_fare': fare});
+        _rides.insert(0, {...Map<String, dynamic>.from(row), 'estimated_fare': fare});
         _pickupCtrl.clear();
         _dropoffCtrl.clear();
       });
@@ -668,7 +673,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _serviceRequests
           ..clear()
-          ..addAll(List>.from(rows));
+          ..addAll(_toMapList(rows));
       });
     } catch (_) {}
   }
@@ -705,7 +710,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .single();
       if (!mounted) return;
       setState(() {
-        _serviceRequests.insert(0, row);
+        _serviceRequests.insert(0, Map<String, dynamic>.from(row));
         _refCtrl.clear();
         _officeCtrl.clear();
       });
@@ -722,7 +727,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           .select()
           .order('created_at', ascending: false);
       if (!mounted) return;
-      final list = List>.from(routes);
+      final list = _toMapList(routes);
       final validIds = list.map((r) => r['id']?.toString()).whereType<String>().toList();
       String? chosen = _selectedRouteId;
       if (chosen == null || !validIds.contains(chosen)) {
@@ -801,13 +806,13 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       setState(() {
         _busStations
           ..clear()
-          ..addAll(List>.from(stations));
+          ..addAll(_toMapList(stations));
         _busSubscribers
           ..clear()
-          ..addAll(List>.from(subs));
+          ..addAll(_toMapList(subs));
         _busAlerts
           ..clear()
-          ..addAll(notifs.map((n) => n['notification_text']?.toString() ?? ''));
+          ..addAll(_toMapList(notifs).map((n) => n['notification_text']?.toString() ?? ''));
       });
     } catch (_) {}
   }
