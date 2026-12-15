@@ -60,10 +60,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _postMediaUrlCtrl = TextEditingController();
   String _postMediaType = 'text';
   String _postFilter = 'all';
-  final List> _posts = [];
-  final Set<String> _likedPostIds = {};
+  final List> _posts = >[];
+  final Set<String> _likedPostIds = <String>{};
 
-  final List> _venues = [
+  final List> _venues = >[
     {
       'category': 'hotel',
       'name_ar': 'فندق النيل الذهبي',
@@ -101,7 +101,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       'rate_amount': 220.0,
     },
   ];
-  final List> _bookings = [];
+  final List> _bookings = >[];
 
   String _walletProvider = 'Vodafone Cash';
   final TextEditingController _walletPhoneCtrl = TextEditingController();
@@ -109,14 +109,14 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _cardNumCtrl = TextEditingController();
   final TextEditingController _topupAmountCtrl = TextEditingController(text: '250');
   String _selectedPaySource = 'wallet_balance';
-  final List> _paymentMethods = [];
-  final List> _transactions = [];
+  final List> _paymentMethods = >[];
+  final List> _transactions = >[];
 
   String _rideType = 'motorcycle';
   final TextEditingController _pickupCtrl = TextEditingController();
   final TextEditingController _dropoffCtrl = TextEditingController();
   final TextEditingController _distanceKmCtrl = TextEditingController(text: '10');
-  final List> _rides = [];
+  final List> _rides = >[];
 
   String _serviceKind = 'bill';
   String _serviceName = 'Internet';
@@ -124,7 +124,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _officeCtrl = TextEditingController();
   final TextEditingController _dateCtrl = TextEditingController(text: '2026-12-25');
   final TextEditingController _amountCtrl = TextEditingController(text: '150');
-  final List> _serviceRequests = [];
+  final List> _serviceRequests = >[];
 
   bool _captainOnline = false;
   String _captainVehicle = 'car';
@@ -136,11 +136,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _subPhoneCtrl = TextEditingController();
   final TextEditingController _subStationCtrl = TextEditingController();
 
-  final List> _busRoutes = [];
+  final List> _busRoutes = >[];
   String? _selectedRouteId;
-  final List> _busStations = [];
-  final List> _busSubscribers = [];
-  final List<String> _busAlerts = [];
+  final List> _busStations = >[];
+  final List> _busSubscribers = >[];
+  final List<String> _busAlerts = <String>[];
 
   @override
   void initState() {
@@ -1177,9 +1177,9 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 DropdownButtonFormField<String>(
                   value: _cardBrand,
                   items: [
-                    const DropdownMenuItem(value: 'visa', child: Text('Visa')),
-                    const DropdownMenuItem(value: 'mastercard', child: Text('Mastercard')),
-                    const DropdownMenuItem(value: 'meeza', child: Text(_t('ميزة', 'Meeza'))),
+                    DropdownMenuItem(value: 'visa', child: Text(_t('فيزا', 'Visa'))),
+                    DropdownMenuItem(value: 'mastercard', child: Text(_t('ماستركارد', 'Mastercard'))),
+                    DropdownMenuItem(value: 'meeza', child: Text(_t('ميزة', 'Meeza'))),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _cardBrand = v);
