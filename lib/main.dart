@@ -95,6 +95,34 @@ class ChatMessageModel {
   }
 }
 
+class FeedPostItem {
+  final String id;
+  final String author;
+  final String mediaType;
+  final String content;
+  final int videoMinutes;
+  int likes;
+  int shares;
+  final List<String> comments;
+
+  FeedPostItem({
+    required this.id,
+    required this.author,
+    required this.mediaType,
+    required this.content,
+    this.videoMinutes = 0,
+    this.likes = 0,
+    this.shares = 0,
+    List<String>? comments,
+  }) : comments = comments ?? [];
+
+  static const int maxFeedVideoMinutes = 3;
+
+  static bool isFeedVideoAllowed(int minutes) {
+    return minutes > 0 && minutes <= maxFeedVideoMinutes;
+  }
+}
+
 class EgMasrHomeScreen extends StatefulWidget {
   const EgMasrHomeScreen({super.key});
 
@@ -127,6 +155,18 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   late final List<ChatThreadModel> _threads;
   late String _selectedThreadId;
   final List<ChatMessageModel> _messages = [];
+
+  final List<FeedPostItem> _feedPosts = [
+    FeedPostItem(
+      id: 'p1',
+      author: 'هاني مهدي',
+      mediaType: 'بوست',
+      content: 'إطلاق نسخة EG MASR الموحدة للتواصل والخدمات والمحفظة.',
+      likes: 12,
+      shares: 3,
+      comments: ['بالتوفيق يا بطل!'],
+    ),
+  ];
 
   @override
   void initState() {
@@ -898,83 +938,228 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  Widget _buildFriendsTab() {
+  Widget _buildFeedAndFriendsTab() {
+    final postCtrl = TextEditingController();
+    final minsCtrl = TextEditingController(text: '2');
+    String selectedMedia = 'بوست';
     final friendCtrl = TextEditingController();
+
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: friendCtrl,
-                    decoration: const InputDecoration(
-                      hintText: 'اسم صديق لإضافته',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+                const Text('نشر في الموجز', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: selectedMedia,
+                  items: const [
+                    DropdownMenuItem(value: 'بوست', child: Text('بوست نصي')),
+                    DropdownMenuItem(value: 'صورة', child: Text('صورة')),
+                    DropdownMenuItem(
+                      value: 'فيديو (حتى 3 دقائق)',
+                      child: Text('فيديو (الحد الأقصى 3 دقائق)'),
                     ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) selectedMedia = v;
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: postCtrl,
+                  decoration: const InputDecoration(
+                    hintText: 'ماذا يدور في بالك؟',
+                    border: OutlineInputBorder(),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: minsCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'مدة الفيديو بالدقائق (للفيديو فقط - بحد أقصى 3 دقائق)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primaryGreen,
+                    foregroundColor: Colors.white,
+                  ),
                   onPressed: () {
-                    final name = friendCtrl.text.trim();
-                    if (name.isEmpty) return;
+                    final content = postCtrl.text.trim();
+                    if (content.isEmpty) return;
+                    int mins = 0;
+                    if (selectedMedia.startsWith('فيديو')) {
+                      mins = int.tryParse(minsCtrl.text.trim()) ?? 0;
+                      if (!FeedPostItem.isFeedVideoAllowed(mins)) {
+                        _showMsg('مسموح بفيديو في الموجز بحد أقصى 3 دقائق فقط');
+                        return;
+                      }
+                    }
                     setState(() {
-                      if (!_friends.contains(name)) _friends.add(name);
-                      _blockedUsers.remove(name);
+                      _feedPosts.insert(
+                        0,
+                        FeedPostItem(
+                          id: 'p_${DateTime.now().millisecondsSinceEpoch}',
+                          author: _userName,
+                          mediaType: selectedMedia,
+                          content: content,
+                          videoMinutes: mins,
+                        ),
+                      );
                     });
-                    _showMsg('تمت إضافة $name');
+                    _showMsg('تم النشر في الموجز');
                   },
-                  child: const Text('إضافة'),
+                  child: const Text('نشر'),
                 ),
               ],
             ),
           ),
         ),
         const SizedBox(height: 10),
-        const Text('الأصدقاء:', style: TextStyle(fontWeight: FontWeight.bold)),
-        ..._friends.map(
-          (f) => Card(
-            child: ListTile(
-              title: Text(f),
-              trailing: TextButton(
-                onPressed: () {
-                  setState(() {
-                    _friends.remove(f);
-                    if (!_blockedUsers.contains(f)) _blockedUsers.add(f);
-                  });
-                  _showMsg('تم حظر $f');
-                },
-                child: const Text('حظر', style: TextStyle(color: Colors.red)),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('الأصدقاء والحظر', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: friendCtrl,
+                        decoration: const InputDecoration(
+                          hintText: 'اسم صديق لإضافته',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        final name = friendCtrl.text.trim();
+                        if (name.isEmpty) return;
+                        setState(() {
+                          if (!_friends.contains(name)) _friends.add(name);
+                          _blockedUsers.remove(name);
+                        });
+                        _showMsg('تمت إضافة $name');
+                      },
+                      child: const Text('إضافة'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ..._friends.map(
+                  (f) => ListTile(
+                    dense: true,
+                    title: Text(f),
+                    trailing: TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _friends.remove(f);
+                          if (!_blockedUsers.contains(f)) _blockedUsers.add(f);
+                        });
+                        _showMsg('تم حظر $f');
+                      },
+                      child: const Text('حظر', style: TextStyle(color: Colors.red)),
+                    ),
+                  ),
+                ),
+                if (_blockedUsers.isNotEmpty)
+                  Text(
+                    'المحظورون: ${_blockedUsers.join("، ")}',
+                    style: const TextStyle(fontSize: 12, color: Colors.red),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        ..._feedPosts.map(
+          (p) => Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    p.videoMinutes > 0
+                        ? '${p.author} • ${p.mediaType} (${p.videoMinutes} د)'
+                        : '${p.author} • ${p.mediaType}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(p.content),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => setState(() => p.likes++),
+                        icon: const Icon(Icons.thumb_up_alt_outlined),
+                        label: Text('لايك (${p.likes})'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () {
+                          final cCtrl = TextEditingController();
+                          showDialog(
+                            context: context,
+                            builder: (ctx) => Directionality(
+                              textDirection: TextDirection.rtl,
+                              child: AlertDialog(
+                                title: const Text('إضافة كومنت'),
+                                content: TextField(controller: cCtrl),
+                                actions: [
+                                  ElevatedButton(
+                                    onPressed: () {
+                                      if (cCtrl.text.trim().isNotEmpty) {
+                                        setState(() => p.comments.add(cCtrl.text.trim()));
+                                      }
+                                      Navigator.pop(ctx);
+                                    },
+                                    child: const Text('إرسال'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.comment_outlined),
+                        label: Text('كومنت (${p.comments.length})'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () {
+                          setState(() => p.shares++);
+                          _showMsg('تمت مشاركة المنشور');
+                        },
+                        icon: const Icon(Icons.share_outlined),
+                        label: Text('مشاركة (${p.shares})'),
+                      ),
+                    ],
+                  ),
+                  if (p.comments.isNotEmpty)
+                    ...p.comments.map(
+                      (c) => Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('• $c', style: const TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
         ),
-        if (_blockedUsers.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          const Text('المحظورون:', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
-          ..._blockedUsers.map(
-            (b) => Card(
-              child: ListTile(
-                title: Text(b),
-                trailing: TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _blockedUsers.remove(b);
-                      if (!_friends.contains(b)) _friends.add(b);
-                    });
-                    _showMsg('تم فك الحظر عن $b');
-                  },
-                  child: const Text('إلغاء الحظر'),
-                ),
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -1075,7 +1260,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   Widget build(BuildContext context) {
     final tabs = [
       _buildChatTab(),
-      _buildFriendsTab(),
+      _buildFeedAndFriendsTab(),
       _buildWalletTab(),
       const Center(child: Text('الشركات وتتبع الباص - المرحلة القادمة')),
     ];
@@ -1096,7 +1281,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           onTap: (i) => setState(() => _selectedIndex = i),
           items: const [
             BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'الشات'),
-            BottomNavigationBarItem(icon: Icon(Icons.people), label: 'الأصدقاء'),
+            BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'الموجز'),
             BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet), label: 'المحفظة'),
             BottomNavigationBarItem(icon: Icon(Icons.business_center), label: 'الشركات'),
           ],
