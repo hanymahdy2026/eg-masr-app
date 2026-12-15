@@ -54,7 +54,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   late String _barcode;
   String? _walletId;
   double _balance = 1250.00;
-  String _walletPin = '1234';
+  final String _walletPin = '1234';
   String? _pinHash;
 
   double _dailyLimit = 600.0;
@@ -570,7 +570,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                     Text(_t(venue['details_ar'].toString(), venue['details_en'].toString())),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<int>(
-                      value: selectedPkg,
+                      initialValue: selectedPkg,
                       decoration: InputDecoration(
                         labelText: _t('اختر الباقة / العرض', 'Select Package / Offer'),
                         border: const OutlineInputBorder(),
@@ -1224,7 +1224,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
-                  value: _postMediaType,
+                  initialValue: _postMediaType,
                   items: [
                     DropdownMenuItem(value: 'text', child: Text(_t('منشور نصي', 'Text Post'))),
                     DropdownMenuItem(value: 'image', child: Text(_t('صورة', 'Image'))),
@@ -1324,7 +1324,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
         ],
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
-          value: _postFilter,
+          initialValue: _postFilter,
           decoration: InputDecoration(
             labelText: _t('تصفية منشورات الموجز', 'Filter feed posts'),
             border: const OutlineInputBorder(),
@@ -1519,59 +1519,4 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('وسيلة الدفع المفضلة وربط المحافظ/البطاقات', 'Preferred Payment & Linked Methods'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  value: _selectedPaySource,
-                  items: paySources,
-                  onChanged: (v) {
-                    if (v != null) setState(() => _selectedPaySource = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: _walletProvider,
-                  items: [
-                    DropdownMenuItem(value: 'Vodafone Cash', child: Text(_t('فودافون كاش', 'Vodafone Cash'))),
-                    DropdownMenuItem(value: 'Etisalat Cash', child: Text(_t('اتصالات كاش', 'Etisalat Cash'))),
-                    DropdownMenuItem(value: 'Orange Cash', child: Text(_t('أورانج كاش', 'Orange Cash'))),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _walletProvider = v);
-                  },
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _walletPhoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        decoration: InputDecoration(
-                          hintText: _t('رقم المحفظة', 'Wallet number'),
-                          border: const OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () {
-                        if (_walletPhoneCtrl.text.trim().length >= 11) {
-                          _addPaymentMethod(
-                            kind: 'mobile_wallet',
-                            provider: _walletProvider,
-                            label: _walletPhoneCtrl.text.trim(),
-                          );
-                          _walletPhoneCtrl.clear();
-                        }
-                      },
-                      child: Text(_t('ربط المحفظة', 'Link Wallet')),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: _cardBrand,
-                  items: [
-                    DropdownMenuItem(value: 'visa', child: Text(_t('
+                Text(_t('وسيلة الدفع المفضلة وربط المحافظ/البطاقات', 'Preferred Payment & Linked Methods'), style: const
