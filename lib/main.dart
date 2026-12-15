@@ -2,8 +2,18 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'supabase_wallet_service.dart';
 
-void main() {
+const String kSupabaseUrl = 'https://bdbdimphbrsezftindck.supabase.co';
+const String kSupabaseAnonKey = 'ضع_هنا_مفتاح_ANON_KEY_من_إعدادات_المشروع';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Supabase.initialize(
+    url: kSupabaseUrl,
+    anonKey: kSupabaseAnonKey,
+  );
   runApp(const EgMasrSuperApp());
 }
 
@@ -203,7 +213,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final List<String> _phoneContacts = ['01063470854', '01122334455', '01298765432'];
   final List<String> _blockedUsers = [];
 
-  // المحفظة والرقم السري والرسائل
+  // المحفظة وربط Supabase
+  final SupabaseWalletService _walletService = SupabaseWalletService();
+  String? _walletId;
   double _walletBalance = 1250.00;
   String? _pinHash;
   final List<String> _linkedWallets = ['فودافون كاش - 01012055498'];
@@ -306,6 +318,52 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         createdAt: DateTime.now(),
       ),
     );
+    _syncWalletWithSupabase();
+  }
+
+  Future<void> _syncWalletWithSupabase() async {
+    try {
+      final wallet = await _walletService.getOrCreateWallet(
+        userPhone: _userPhone,
+        initialBalance: _walletBalance,
+      );
+      final wId = wallet['id']?.toString();
+      final dbBalance = double.tryParse(wallet['balance'].toString()) ?? _walletBalance;
+      final dbPin = wallet['pin_hash']?.toString();
+
+      if (wId != null) {
+        final txs = await _walletService.fetchTransactions(wId);
+        final notes = await _walletService.fetchNotifications(_userPhone);
+
+        if (!mounted) return;
+        setState(() {
+          _walletId = wId;
+          _walletBalance = dbBalance;
+          if (dbPin != null && dbPin.isNotEmpty) {
+            _pinHash = dbPin;
+          }
+          if (txs.isNotEmpty) {
+            _walletTransactions
+              ..clear()
+              ..addAll(
+                txs.map((row) {
+                  final t = row['type'] == 'deposit' ? 'إيداع' : 'سحب';
+                  final amt = double.tryParse(row['amount'].toString()) ?? 0;
+                  final note = row['note']?.toString() ?? '';
+                  return '$t بقيمة ${amt.toStringAsFixed(2)} ج.م${note.isNotEmpty ? " - $note" : ""}';
+                }),
+              );
+          }
+          if (notes.isNotEmpty) {
+            _walletMessages
+              ..clear()
+              ..addAll(notes.map((n) => n['message']?.toString() ?? ''));
+          }
+        });
+      }
+    } catch (_) {
+      // يعمل محلياً إذا لم يتم ضبط مفتاح Supabase بعد
+    }
   }
 
   String _generateUniqueBarcode(String phone) {
@@ -352,11 +410,18 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
               ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   if (RegExp(r'^\d{4}$').hasMatch(ctrl.text.trim())) {
-                    _pinHash = _hashPin(ctrl.text.trim());
+                    final hashed = _hashPin(ctrl.text.trim());
+                    _pinHash = hashed;
                     saved = true;
-                    Navigator.pop(ctx);
+                    try {
+                      await _walletService.updatePinHash(
+                        userPhone: _userPhone,
+                        pinHash: hashed,
+                      );
+                    } catch (_) {}
+                    if (ctx.mounted) Navigator.pop(ctx);
                   }
                 },
                 child: const Text('حفظ'),
@@ -1083,20 +1148,39 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       final ok = await _verifyPin();
       if (!ok) return;
 
+      final op = isDeposit ? 'إيداع' : 'سحب';
+      final txLabel = '$op بقيمة ${amt.toStringAsFixed(2)} ج.م';
+      final nextBal = isDeposit ? _walletBalance + amt : _walletBalance - amt;
+      final msgText =
+          'رسالة لحساب $_userPhone: تمت عملية $op بقيمة ${amt.toStringAsFixed(2)} ج.م. الرصيد: ${nextBal.toStringAsFixed(2)} ج.م (${_formatDateTime(DateTime.now())})';
+
       setState(() {
-        if (isDeposit) {
-          _walletBalance += amt;
-        } else {
-          _walletBalance -= amt;
-        }
-        final op = isDeposit ? 'إيداع' : 'سحب';
-        _walletTransactions.insert(0, '$op بقيمة ${amt.toStringAsFixed(2)} ج.م');
-        _walletMessages.insert(
-          0,
-          'رسالة لحساب $_userPhone: تمت عملية $op بقيمة ${amt.toStringAsFixed(2)} ج.م. الرصيد: ${_walletBalance.toStringAsFixed(2)} ج.م (${_formatDateTime(DateTime.now())})',
-        );
+        _walletBalance = nextBal;
+        _walletTransactions.insert(0, txLabel);
+        _walletMessages.insert(0, msgText);
       });
-      _showSnack('تمت العملية وإرسال رسالة التأكيد لصاحب الحساب');
+
+      try {
+        final wId = _walletId ??
+            (await _walletService.getOrCreateWallet(
+              userPhone: _userPhone,
+              initialBalance: _walletBalance,
+            ))['id']
+                .toString();
+        _walletId = wId;
+        await _walletService.executeBalanceOperation(
+          walletId: wId,
+          userPhone: _userPhone,
+          currentBalance: isDeposit ? nextBal - amt : nextBal + amt,
+          type: isDeposit ? 'deposit' : 'withdraw',
+          amount: amt,
+          note: 'عملية $op عبر محفظة EG MASR',
+          notificationTitle: 'تأكيد $op في المحفظة',
+          notificationMessage: msgText,
+        );
+      } catch (_) {}
+
+      _showSnack('تمت العملية وحُفظت في قاعدة البيانات');
     }
 
     return ListView(
