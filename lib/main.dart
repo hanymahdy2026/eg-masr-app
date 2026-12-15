@@ -12,11 +12,11 @@ Future<void> main() async {
     url: kSupabaseUrl,
     anonKey: kSupabaseAnonKey,
   );
-  runApp(const EgMasrFixedApp());
+  runApp(const EgMasrApp());
 }
 
-class EgMasrFixedApp extends StatelessWidget {
-  const EgMasrFixedApp({super.key});
+class EgMasrApp extends StatelessWidget {
+  const EgMasrApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -27,23 +27,29 @@ class EgMasrFixedApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF006A4E)),
         useMaterial3: true,
       ),
-      home: const EgMasrHomeScreen(),
+      home: const EgMasrHomePage(),
     );
   }
 }
 
-class EgMasrHomeScreen extends StatefulWidget {
-  const EgMasrHomeScreen({super.key});
+class EgMasrHomePage extends StatefulWidget {
+  const EgMasrHomePage({super.key});
 
   @override
-  State<EgMasrHomeScreen> createState() => _EgMasrHomeScreenState();
+  State<EgMasrHomePage> createState() => _EgMasrHomePageState();
 }
 
-class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
-  static const Color green = Color(0xFF006A4E);
-  int _tab = 0;
+class _EgMasrHomePageState extends State<EgMasrHomePage> {
+  static const Color _green = Color(0xFF006A4E);
 
-  final String _userName = 'هاني مهدي';
+  String _lang = 'ar'; // 'ar' أو 'en'
+  bool get _isAr => _lang == 'ar';
+
+  String _t(String ar, String en) => _isAr ? ar : en;
+
+  int _tabIndex = 0;
+
+  final String _userName = 'Hany Mahdy';
   final String _userPhone = '01012055498';
   late String _barcode;
   double _balance = 1250.00;
@@ -57,32 +63,41 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final List> _venues = [
     {
       'category': 'hotel',
-      'category_ar': 'فندق',
-      'name': 'فندق النيل الذهبي',
-      'offer': 'عرض خاص: خصم 20% وإفطار مجاني',
-      'details': 'غرفة مزدوجة بإطلالة مباشرة، واي فاي مجاني، تسجيل دخول مرن.',
-      'price_hint': '1450 ج.م / الليلة',
+      'name_ar': 'فندق النيل الذهبي',
+      'name_en': 'Golden Nile Hotel',
+      'offer_ar': 'خصم 20% وإفطار مجاني',
+      'offer_en': '20% off + free breakfast',
+      'details_ar': 'غرفة مزدوجة بإطلالة مباشرة وواي فاي مجاني.',
+      'details_en': 'Double room with direct view and free Wi-Fi.',
+      'price_ar': '1450 ج.م / الليلة',
+      'price_en': '1450 EGP / night',
     },
     {
       'category': 'restaurant',
-      'category_ar': 'مطعم',
-      'name': 'مطعم الشرق الأصيل',
-      'offer': 'عرض عائلي: صينية مشويات + مشروبات',
-      'details': 'جلسات عائلية وحجز طاولة مسبق بدون انتظار.',
-      'price_hint': '680 ج.م / للفردين',
+      'name_ar': 'مطعم الشرق الأصيل',
+      'name_en': 'Al Sharq Restaurant',
+      'offer_ar': 'عرض عائلي: صينية مشويات + مشروبات',
+      'offer_en': 'Family deal: mixed grill + drinks',
+      'details_ar': 'جلسات عائلية وحجز طاولة مسبق.',
+      'details_en': 'Family seating and advance table booking.',
+      'price_ar': '680 ج.م / للفردين',
+      'price_en': '680 EGP / 2 guests',
     },
     {
       'category': 'cafe',
-      'category_ar': 'كافيه',
-      'name': 'كافيه العاشر الكلاسيك',
-      'offer': 'عرض صباحي: 2 قهوة مختصة + مخبوزات',
-      'details': 'مكان هادئ للعمل والاجتماعات مع إمكانية حجز ركن خاص.',
-      'price_hint': '220 ج.م / للعرض',
+      'name_ar': 'كافيه العاشر الكلاسيك',
+      'name_en': '10th Classic Cafe',
+      'offer_ar': 'عرض صباحي: 2 قهوة مختصة + مخبوزات',
+      'offer_en': 'Morning deal: 2 specialty coffees + pastry',
+      'details_ar': 'مكان هادئ للعمل وحجز ركن خاص.',
+      'details_en': 'Quiet workspace with private corner booking.',
+      'price_ar': '220 ج.م / للعرض',
+      'price_en': '220 EGP / deal',
     },
   ];
   final List> _bookings = [];
 
-  String _walletProvider = 'فودافون كاش';
+  String _walletProvider = 'Vodafone Cash';
   final TextEditingController _walletPhoneCtrl = TextEditingController();
   String _cardBrand = 'visa';
   final TextEditingController _cardNumCtrl = TextEditingController();
@@ -94,7 +109,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final List> _rides = [];
 
   String _serviceKind = 'bill';
-  String _serviceName = 'إنترنت';
+  String _serviceName = 'Internet';
   final TextEditingController _refCtrl = TextEditingController();
   final TextEditingController _officeCtrl = TextEditingController();
   final TextEditingController _dateCtrl = TextEditingController(text: '2026-12-25');
@@ -121,7 +136,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     super.initState();
     _barcode = _genBarcode(_userPhone);
     _pinHash = _encodePin('1234');
-    _loadAll();
+    _loadAllData();
   }
 
   @override
@@ -152,14 +167,56 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   String _encodePin(String pin) => base64Encode(utf8.encode(pin.trim()));
 
-  void _snack(String msg) {
+  void _notify(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: green),
+      SnackBar(content: Text(msg), backgroundColor: _green),
     );
   }
 
-  Future<void> _loadAll() async {
+  String _serviceLabel(String key) {
+    switch (key) {
+      case 'Internet':
+        return _t('إنترنت', 'Internet');
+      case 'Electricity':
+        return _t('كهرباء', 'Electricity');
+      case 'Water':
+        return _t('مياه', 'Water');
+      case 'Gas':
+        return _t('غاز', 'Gas');
+      case 'Digital Egypt':
+        return _t('منصة مصر الرقمية', 'Digital Egypt Platform');
+      case 'Real Estate Publicity':
+        return _t('حجز الشهر العقاري', 'Real Estate Publicity');
+      case 'Traffic':
+        return _t('المرور', 'Traffic Services');
+      case 'Civil Registry':
+        return _t('السجل المدني', 'Civil Registry');
+      case 'Supply Card':
+        return _t('التموين', 'Supply Card');
+      case 'Taxes & Insurance':
+        return _t('التأمينات والضرائب', 'Taxes & Social Insurance');
+      default:
+        return key;
+    }
+  }
+
+  String _rideLabel(String type) {
+    switch (type) {
+      case 'motorcycle':
+        return _t('موتسيكل', 'Motorcycle');
+      case 'car':
+        return _t('ملاكي', 'Car');
+      case 'quarter_truck':
+        return _t('ربع نقل', 'Quarter Truck');
+      case 'jumbo':
+        return _t('جامبو', 'Jumbo Truck');
+      default:
+        return type;
+    }
+  }
+
+  Future<void> _loadAllData() async {
     await Future.wait([
       _loadWallet(),
       _loadPosts(),
@@ -197,10 +254,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _publishPost() async {
-    final clean = _postTextCtrl.text.trim();
-    final mediaUrl = _postMediaUrlCtrl.text.trim();
-    if (clean.isEmpty && mediaUrl.isEmpty) {
-      _snack('اكتب نصاً أو أدخل رابط صورة أو فيديو');
+    final txt = _postTextCtrl.text.trim();
+    final url = _postMediaUrlCtrl.text.trim();
+    if (txt.isEmpty && url.isEmpty) {
+      _notify(_t('اكتب نصاً أو أدخل رابط وسائط', 'Write text or enter a media URL'));
       return;
     }
     try {
@@ -210,8 +267,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             'author_phone': _userPhone,
             'author_name': _userName,
             'media_type': _postMediaType,
-            'content': clean.isEmpty ? 'منشور وسائط' : clean,
-            'media_url': mediaUrl.isEmpty ? null : mediaUrl,
+            'content': txt.isEmpty ? _t('منشور وسائط', 'Media Post') : txt,
+            'media_url': url.isEmpty ? null : url,
           })
           .select()
           .single();
@@ -221,9 +278,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _postTextCtrl.clear();
         _postMediaUrlCtrl.clear();
       });
-      _snack('تم نشر المنشور');
+      _notify(_t('تم نشر المنشور', 'Post published'));
     } catch (e) {
-      _snack('تعذر النشر: $e');
+      _notify('${_t("خطأ في النشر", "Publish error")}: $e');
     }
   }
 
@@ -258,36 +315,37 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     } catch (_) {}
   }
 
-  void _openVenuePreview(Map<String, dynamic> venue) {
+  void _openVenueDialog(Map<String, dynamic> venue) {
     final dateCtrl = TextEditingController(text: '2026-12-22');
     final guestsCtrl = TextEditingController(text: '2');
     final notesCtrl = TextEditingController();
+    final venueName = _t(venue['name_ar'].toString(), venue['name_en'].toString());
 
     showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
-          title: Text('معاينة ${venue['category_ar']}: ${venue['name']}'),
+          title: Text('${_t("معاينة وحجز", "Preview & Book")}: $venueName'),
           content: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  venue['offer'].toString(),
-                  style: const TextStyle(fontWeight: FontWeight.bold, color: green),
+                  _t(venue['offer_ar'].toString(), venue['offer_en'].toString()),
+                  style: const TextStyle(fontWeight: FontWeight.bold, color: _green),
                 ),
                 const SizedBox(height: 6),
-                Text(venue['details'].toString()),
+                Text(_t(venue['details_ar'].toString(), venue['details_en'].toString())),
                 const SizedBox(height: 4),
-                Text('التسعير التقريبي: ${venue['price_hint']}'),
+                Text('${_t("السعر التقريبي", "Approx. price")}: ${_t(venue["price_ar"].toString(), venue["price_en"].toString())}'),
                 const SizedBox(height: 10),
                 TextField(
                   controller: dateCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'تاريخ الحجز',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: _t('تاريخ الحجز', 'Booking Date'),
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                 ),
@@ -295,18 +353,18 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 TextField(
                   controller: guestsCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'عدد الأفراد / الغرف',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: _t('عدد الأفراد / الغرف', 'Guests / Rooms'),
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: notesCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ملاحظات إضافية',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    labelText: _t('ملاحظات', 'Notes'),
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                 ),
@@ -314,9 +372,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('إغلاق', 'Close'))),
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+              style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
               onPressed: () async {
                 final guests = int.tryParse(guestsCtrl.text.trim()) ?? 1;
                 try {
@@ -325,7 +383,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                       .insert({
                         'user_phone': _userPhone,
                         'category': venue['category'],
-                        'venue_name': venue['name'],
+                        'venue_name': venueName,
                         'booking_date': dateCtrl.text.trim(),
                         'guests_count': guests,
                         'notes': notesCtrl.text.trim(),
@@ -335,14 +393,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                       .single();
                   if (mounted) {
                     setState(() => _bookings.insert(0, row));
-                    _snack('تم تأكيد حجز ${venue['name']}');
+                    _notify('${_t("تم تأكيد حجز", "Booking confirmed")}: $venueName');
                   }
                 } catch (e) {
-                  _snack('تعذر إتمام الحجز: $e');
+                  _notify('${_t("خطأ في الحجز", "Booking error")}: $e');
                 }
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('تأكيد الحجز'),
+              child: Text(_t('تأكيد الحجز', 'Confirm Booking')),
             ),
           ],
         ),
@@ -386,9 +444,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .single();
       if (!mounted) return;
       setState(() => _paymentMethods.insert(0, row));
-      _snack('تم ربط $provider');
+      _notify('${_t("تم ربط", "Linked")} $provider');
     } catch (e) {
-      _snack('تعذر ربط وسيلة الدفع: $e');
+      _notify('${_t("تعذر الربط", "Link error")}: $e');
     }
   }
 
@@ -397,7 +455,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       await Supabase.instance.client.from('payment_methods').delete().eq('id', id);
       if (!mounted) return;
       setState(() => _paymentMethods.removeWhere((m) => m['id']?.toString() == id));
-      _snack('تم حذف وسيلة الدفع');
+      _notify(_t('تم الحذف', 'Deleted'));
     } catch (_) {}
   }
 
@@ -420,7 +478,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final pickup = _pickupCtrl.text.trim();
     final dropoff = _dropoffCtrl.text.trim();
     if (pickup.isEmpty || dropoff.isEmpty) {
-      _snack('أدخل نقطة الانطلاق والوجهة');
+      _notify(_t('أدخل نقطة الانطلاق والوجهة', 'Enter pickup and dropoff locations'));
       return;
     }
     try {
@@ -441,9 +499,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _pickupCtrl.clear();
         _dropoffCtrl.clear();
       });
-      _snack('تم طلب مشوار (${_rideLabel(_rideType)})');
+      _notify('${_t("تم طلب مشوار", "Ride requested")}: ${_rideLabel(_rideType)}');
     } catch (e) {
-      _snack('تعذر طلب المشوار: $e');
+      _notify('${_t("تعذر طلب المشوار", "Ride error")}: $e');
     }
   }
 
@@ -454,24 +512,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .update({'captain_phone': _userPhone, 'status': status})
           .eq('id', rideId);
       await _loadRides();
-      _snack('تم تحديث حالة المشوار: $status');
+      _notify('${_t("الحالة", "Status")}: $status');
     } catch (e) {
-      _snack('تعذر تحديث الحالة: $e');
-    }
-  }
-
-  String _rideLabel(String type) {
-    switch (type) {
-      case 'motorcycle':
-        return 'موتسيكل';
-      case 'car':
-        return 'ملاكي';
-      case 'quarter_truck':
-        return 'ربع نقل';
-      case 'jumbo':
-        return 'جامبو';
-      default:
-        return type;
+      _notify('${_t("تعذر التحديث", "Update error")}: $e');
     }
   }
 
@@ -494,7 +537,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   Future<void> _submitServiceRequest() async {
     final ref = _refCtrl.text.trim();
     if (ref.isEmpty) {
-      _snack('أدخل رقم الاشتراك / العداد أو الرقم القومي');
+      _notify(_t('أدخل رقم الاشتراك أو الرقم القومي', 'Enter subscriber/meter number or national ID'));
       return;
     }
     final amt = _serviceKind == 'bill' ? (double.tryParse(_amountCtrl.text.trim()) ?? 0) : 0.0;
@@ -519,9 +562,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _refCtrl.clear();
         _officeCtrl.clear();
       });
-      _snack('تم تسجيل طلب $_serviceName');
+      _notify('${_t("تم تسجيل الطلب", "Submitted")}: ${_serviceLabel(_serviceName)}');
     } catch (e) {
-      _snack('تعذر تسجيل الطلب: $e');
+      _notify('${_t("تعذر التسجيل", "Submit error")}: $e');
     }
   }
 
@@ -550,7 +593,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final busNum = _busNumCtrl.text.trim();
     final orgName = _busOrgCtrl.text.trim();
     if (busNum.isEmpty || orgName.isEmpty) {
-      _snack('أدخل رقم الباص واسم الجهة');
+      _notify(_t('أدخل رقم الباص واسم الجهة', 'Enter bus number and organization name'));
       return;
     }
     try {
@@ -559,16 +602,16 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .insert({
             'bus_number': busNum,
             'org_name': orgName,
-            'origin': 'محطة البداية',
-            'destination': 'الوجهة النهائية',
+            'origin': _t('محطة البداية', 'Start Station'),
+            'destination': _t('الوجهة النهائية', 'Final Destination'),
           })
           .select()
           .single();
       final newId = created['id']?.toString();
       if (newId != null) {
         await Supabase.instance.client.from('bus_route_stations').insert([
-          {'route_id': newId, 'station_name': 'المحطة 1', 'scheduled_time_label': '07:30 ص', 'stop_order': 1},
-          {'route_id': newId, 'station_name': 'المحطة 2', 'scheduled_time_label': '07:50 ص', 'stop_order': 2},
+          {'route_id': newId, 'station_name': _t('المحطة 1', 'Station 1'), 'scheduled_time_label': '07:30 AM', 'stop_order': 1},
+          {'route_id': newId, 'station_name': _t('المحطة 2', 'Station 2'), 'scheduled_time_label': '07:50 AM', 'stop_order': 2},
         ]);
       }
       if (!mounted) return;
@@ -578,9 +621,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _busOrgCtrl.clear();
       });
       await _loadBusRoutes();
-      _snack('تم إضافة الباص رقم $busNum');
+      _notify('${_t("تم إضافة الباص رقم", "Added bus #")}: $busNum');
     } catch (e) {
-      _snack('تعذر إضافة الباص: $e');
+      _notify('${_t("تعذر إضافة الباص", "Bus error")}: $e');
     }
   }
 
@@ -622,7 +665,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final phone = _subPhoneCtrl.text.trim();
     final station = _subStationCtrl.text.trim();
     if (_selectedRouteId == null || name.isEmpty || station.isEmpty) {
-      _snack('اختر الباص وأدخل اسم المشترك ومحطته');
+      _notify(_t('اختر الباص وأدخل اسم المشترك ومحطته', 'Select a bus and enter subscriber name & station'));
       return;
     }
     final route = _busRoutes.firstWhere(
@@ -642,34 +685,35 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       _subPhoneCtrl.clear();
       _subStationCtrl.clear();
       await _loadBusDetails(_selectedRouteId!);
-      _snack('تم تسجيل المشترك ومحطته');
+      _notify(_t('تم تسجيل المشترك ومحطته', 'Subscriber & station saved'));
     } catch (e) {
-      _snack('تعذر تسجيل المشترك: $e');
+      _notify('${_t("تعذر التسجيل", "Subscriber error")}: $e');
     }
   }
 
   Future<void> _markStationArrived(Map<String, dynamic> station) async {
     if (_selectedRouteId == null) return;
     final stId = station['id'];
-    final stName = station['station_name']?.toString() ?? 'محطة';
+    final stName = station['station_name']?.toString() ?? _t('محطة', 'Station');
+    final now = DateTime.now();
+    final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
     try {
       await Supabase.instance.client
           .from('bus_route_stations')
-          .update({'arrived_at': DateTime.now().toIso8601String()})
+          .update({'arrived_at': now.toIso8601String()})
           .eq('id', stId);
       await Supabase.instance.client.from('bus_tracking_notifications').insert({
         'route_id': _selectedRouteId,
-        'notification_text':
-            'وصول الباص إلى $stName في ${DateTime.now().hour}:${DateTime.now().minute.toString().padLeft(2, '0')}',
+        'notification_text': _t('وصول الباص إلى $stName الساعة $timeStr', 'Bus arrived at $stName at $timeStr'),
       });
       await _loadBusDetails(_selectedRouteId!);
-      _snack('تم تسجيل وصول الباص إلى $stName');
+      _notify(_t('تم تأكيد الوصول إلى $stName', 'Arrived at $stName'));
     } catch (e) {
-      _snack('تعذر تسجيل الوصول: $e');
+      _notify('${_t("تعذر التحديث", "Arrival error")}: $e');
     }
   }
 
-  Widget _buildFeedAndBookingsTab() {
+  Widget _buildFeedAndBookings() {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -679,14 +723,17 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('الموجز: نشر نص أو رابط صورة أو فيديو', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text(
+                  _t('الموجز: نشر نص أو رابط صورة أو فيديو', 'Feed: Publish Text, Image URL, or Video URL'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _postMediaType,
-                  items: const [
-                    DropdownMenuItem(value: 'text', child: Text('منشور نصي')),
-                    DropdownMenuItem(value: 'image', child: Text('صورة')),
-                    DropdownMenuItem(value: 'video', child: Text('فيديو (حتى 3 دقائق)')),
+                  items: [
+                    DropdownMenuItem(value: 'text', child: Text(_t('منشور نصي', 'Text Post'))),
+                    DropdownMenuItem(value: 'image', child: Text(_t('صورة', 'Image'))),
+                    DropdownMenuItem(value: 'video', child: Text(_t('فيديو (حتى 3 دقائق)', 'Video (up to 3m)'))),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _postMediaType = v);
@@ -695,51 +742,57 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: _postTextCtrl,
-                  decoration: const InputDecoration(hintText: 'اكتب منشورك...', border: OutlineInputBorder()),
+                  decoration: InputDecoration(
+                    hintText: _t('اكتب منشورك (عربي / English)...', 'Write your post (Arabic / English)...'),
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _postMediaUrlCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'رابط الصورة أو الفيديو من Storage (اختياري)',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    hintText: _t('رابط الصورة أو الفيديو (اختياري)', 'Image or video URL (optional)'),
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                 ),
                 const SizedBox(height: 8),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
                   onPressed: _publishPost,
-                  child: const Text('نشر'),
+                  child: Text(_t('نشر', 'Publish')),
                 ),
               ],
             ),
           ),
         ),
         const SizedBox(height: 10),
-        const Text('معاينة وحجز الفنادق والمطاعم والكافيهات:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        Text(
+          _t('معاينة وحجز الفنادق والمطاعم والكافيهات:', 'Preview & Book Hotels, Restaurants & Cafes:'),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        ),
         ..._venues.map(
           (v) => Card(
             child: ListTile(
-              leading: const Icon(Icons.storefront, color: green),
-              title: Text('${v['name']} (${v['category_ar']})'),
-              subtitle: Text('${v['offer']} • ${v['price_hint']}'),
+              leading: const Icon(Icons.storefront, color: _green),
+              title: Text(_t(v['name_ar'].toString(), v['name_en'].toString())),
+              subtitle: Text('${_t(v["offer_ar"].toString(), v["offer_en"].toString())} • ${_t(v["price_ar"].toString(), v["price_en"].toString())}'),
               trailing: ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
-                onPressed: () => _openVenuePreview(v),
-                child: const Text('معاينة وحجز'),
+                style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                onPressed: () => _openVenueDialog(v),
+                child: Text(_t('معاينة وحجز', 'Preview & Book')),
               ),
             ),
           ),
         ),
         if (_bookings.isNotEmpty) ...[
           const SizedBox(height: 8),
-          const Text('حجوزاتي:', style: TextStyle(fontWeight: FontWeight.bold)),
+          Text(_t('حجوزاتي:', 'My Bookings:'), style: const TextStyle(fontWeight: FontWeight.bold)),
           ..._bookings.map(
             (b) => Card(
               child: ListTile(
                 title: Text('${b['venue_name']} • ${b['booking_date']}'),
-                subtitle: Text('العدد: ${b['guests_count']} • الحالة: ${b['status']}'),
+                subtitle: Text('${_t("العدد", "Guests")}: ${b['guests_count']} • ${b['status']}'),
               ),
             ),
           ),
@@ -761,7 +814,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     if (p['media_type'] == 'image')
                       Image.network(url, height: 180, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Text(url))
                     else
-                      SelectableText('رابط الوسائط: $url', style: const TextStyle(fontSize: 12, color: green)),
+                      SelectableText('${_t("رابط الوسائط", "Media URL")}: $url', style: const TextStyle(fontSize: 12, color: _green)),
                   ],
                 ],
               ),
@@ -772,34 +825,37 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  Widget _buildWalletRidesAndServicesTab() {
-    const billList = ['إنترنت', 'كهرباء', 'مياه', 'غاز'];
-    const govList = [
-      'منصة مصر الرقمية',
-      'حجز الشهر العقاري',
-      'المرور',
-      'السجل المدني',
-      'التموين',
-      'التأمينات والضرائب',
+  Widget _buildWalletRidesAndServices() {
+    const billKeys = ['Internet', 'Electricity', 'Water', 'Gas'];
+    const govKeys = [
+      'Digital Egypt',
+      'Real Estate Publicity',
+      'Traffic',
+      'Civil Registry',
+      'Supply Card',
+      'Taxes & Insurance',
     ];
-    final currentServices = _serviceKind == 'bill' ? billList : govList;
-    if (!currentServices.contains(_serviceName)) {
-      _serviceName = currentServices.first;
+    final currentKeys = _serviceKind == 'bill' ? billKeys : govKeys;
+    if (!currentKeys.contains(_serviceName)) {
+      _serviceName = currentKeys.first;
     }
 
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
         Card(
-          color: green,
+          color: _green,
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('الرصيد والباركود', style: TextStyle(color: Colors.white70)),
-                Text('${_balance.toStringAsFixed(2)} ج.م', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-                SelectableText('الباركود: $_barcode', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                Text(_t('الرصيد والباركود', 'Balance & Barcode'), style: const TextStyle(color: Colors.white70)),
+                Text(
+                  '${_balance.toStringAsFixed(2)} ${_t("ج.م", "EGP")}',
+                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                SelectableText('${_t("الباركود", "Barcode")}: $_barcode', style: const TextStyle(color: Colors.white, fontSize: 12)),
               ],
             ),
           ),
@@ -811,14 +867,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('ربط محفظة إلكترونية أو بطاقة بنكية', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text(_t('ربط محفظة أو بطاقة بنكية', 'Link Wallet or Bank Card'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _walletProvider,
-                  items: const [
-                    DropdownMenuItem(value: 'فودافون كاش', child: Text('فودافون كاش')),
-                    DropdownMenuItem(value: 'اتصالات كاش', child: Text('اتصالات كاش')),
-                    DropdownMenuItem(value: 'أورانج كاش', child: Text('أورانج كاش')),
+                  items: [
+                    DropdownMenuItem(value: 'Vodafone Cash', child: Text(_t('فودافون كاش', 'Vodafone Cash'))),
+                    DropdownMenuItem(value: 'Etisalat Cash', child: Text(_t('اتصالات كاش', 'Etisalat Cash'))),
+                    DropdownMenuItem(value: 'Orange Cash', child: Text(_t('أورانج كاش', 'Orange Cash'))),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _walletProvider = v);
@@ -831,28 +887,36 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                       child: TextField(
                         controller: _walletPhoneCtrl,
                         keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(hintText: 'رقم المحفظة', border: OutlineInputBorder(), isDense: true),
+                        decoration: InputDecoration(
+                          hintText: _t('رقم المحفظة', 'Wallet number'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     ElevatedButton(
                       onPressed: () {
                         if (_walletPhoneCtrl.text.trim().length >= 11) {
-                          _addPaymentMethod(kind: 'mobile_wallet', provider: _walletProvider, label: _walletPhoneCtrl.text.trim());
+                          _addPaymentMethod(
+                            kind: 'mobile_wallet',
+                            provider: _walletProvider,
+                            label: _walletPhoneCtrl.text.trim(),
+                          );
                           _walletPhoneCtrl.clear();
                         }
                       },
-                      child: const Text('ربط المحفظة'),
+                      child: Text(_t('ربط المحفظة', 'Link Wallet')),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: _cardBrand,
-                  items: const [
-                    DropdownMenuItem(value: 'visa', child: Text('Visa')),
-                    DropdownMenuItem(value: 'mastercard', child: Text('Mastercard')),
-                    DropdownMenuItem(value: 'meeza', child: Text('ميزة')),
+                  items: [
+                    const DropdownMenuItem(value: 'visa', child: Text('Visa')),
+                    const DropdownMenuItem(value: 'mastercard', child: Text('Mastercard')),
+                    DropdownMenuItem(value: 'meeza', child: Text(_t('ميزة', 'Meeza'))),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _cardBrand = v);
@@ -865,7 +929,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                       child: TextField(
                         controller: _cardNumCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(hintText: 'رقم البطاقة البنكية', border: OutlineInputBorder(), isDense: true),
+                        decoration: InputDecoration(
+                          hintText: _t('رقم البطاقة البنكية', 'Bank card number'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -874,11 +942,16 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                         final digits = _cardNumCtrl.text.replaceAll(RegExp(r'\D'), '');
                         if (digits.length >= 4) {
                           final last4 = digits.substring(digits.length - 4);
-                          _addPaymentMethod(kind: 'bank_card', provider: _cardBrand.toUpperCase(), label: '•••• $last4', last4: last4);
+                          _addPaymentMethod(
+                            kind: 'bank_card',
+                            provider: _cardBrand.toUpperCase(),
+                            label: '•••• $last4',
+                            last4: last4,
+                          );
                           _cardNumCtrl.clear();
                         }
                       },
-                      child: const Text('ربط البطاقة'),
+                      child: Text(_t('ربط البطاقة', 'Link Card')),
                     ),
                   ],
                 ),
@@ -887,7 +960,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   (m) => ListTile(
                     dense: true,
                     title: Text('${m['provider_name']} - ${m['account_label']}'),
-                    trailing: IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => _deletePaymentMethod(m['id'].toString())),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete, color: Colors.red),
+                      onPressed: () => _deletePaymentMethod(m['id'].toString()),
+                    ),
                   ),
                 ),
               ],
@@ -901,36 +977,50 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('طلب مشوار (كل نوع منفصل بدون تكرار)', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text(_t('طلب مشوار (كل نوع منفصل)', 'Request Ride (Separate Types)'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _rideType,
-                  items: const [
-                    DropdownMenuItem(value: 'motorcycle', child: Text('موتسيكل')),
-                    DropdownMenuItem(value: 'car', child: Text('ملاكي')),
-                    DropdownMenuItem(value: 'quarter_truck', child: Text('ربع نقل')),
-                    DropdownMenuItem(value: 'jumbo', child: Text('جامبو')),
+                  items: [
+                    DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتسيكل', 'Motorcycle'))),
+                    DropdownMenuItem(value: 'car', child: Text(_t('ملاكي', 'Car'))),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text(_t('ربع نقل', 'Quarter Truck'))),
+                    DropdownMenuItem(value: 'jumbo', child: Text(_t('جامبو', 'Jumbo Truck'))),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _rideType = v);
                   },
                 ),
                 const SizedBox(height: 6),
-                TextField(controller: _pickupCtrl, decoration: const InputDecoration(labelText: 'من أين؟', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _pickupCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('من أين؟', 'Pickup location'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                TextField(controller: _dropoffCtrl, decoration: const InputDecoration(labelText: 'إلى أين؟', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _dropoffCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('إلى أين؟', 'Dropoff location'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
                   onPressed: _requestRide,
-                  child: Text('طلب ${_rideLabel(_rideType)}'),
+                  child: Text('${_t("طلب", "Request")} ${_rideLabel(_rideType)}'),
                 ),
                 const Divider(),
                 ..._rides.map(
                   (r) => ListTile(
                     dense: true,
                     title: Text('${_rideLabel(r['ride_type']?.toString() ?? '')}: ${r['pickup_location']} ← ${r['dropoff_location']}'),
-                    subtitle: Text('الحالة: ${r['status']}'),
+                    subtitle: Text('${_t("الحالة", "Status")}: ${r['status']}'),
                   ),
                 ),
               ],
@@ -944,19 +1034,22 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('الفواتير والخدمات الحكومية (مصر الرقمية والشهر العقاري)', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text(
+                  _t('الفواتير والخدمات الحكومية (مصر الرقمية والشهر العقاري)', 'Bills & Government Services (Digital Egypt & Real Estate)'),
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _serviceKind,
-                  items: const [
-                    DropdownMenuItem(value: 'bill', child: Text('فواتير: إنترنت / كهرباء / مياه / غاز')),
-                    DropdownMenuItem(value: 'gov_service', child: Text('خدمات حكومية وحجز مواعيد')),
+                  items: [
+                    DropdownMenuItem(value: 'bill', child: Text(_t('فواتير: إنترنت / كهرباء / مياه / غاز', 'Bills: Internet / Electric / Water / Gas'))),
+                    DropdownMenuItem(value: 'gov_service', child: Text(_t('خدمات حكومية ومواعيد', 'Government Services & Appointments'))),
                   ],
                   onChanged: (v) {
                     if (v != null) {
                       setState(() {
                         _serviceKind = v;
-                        _serviceName = v == 'bill' ? billList.first : govList.first;
+                        _serviceName = v == 'bill' ? billKeys.first : govKeys.first;
                       });
                     }
                   },
@@ -964,32 +1057,61 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
                   value: _serviceName,
-                  items: currentServices.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                  items: currentKeys.map((k) => DropdownMenuItem(value: k, child: Text(_serviceLabel(k)))).toList(),
                   onChanged: (v) {
                     if (v != null) setState(() => _serviceName = v);
                   },
                 ),
                 const SizedBox(height: 6),
-                TextField(controller: _refCtrl, decoration: const InputDecoration(labelText: 'رقم الاشتراك / العداد أو الرقم القومي', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _refCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('رقم الاشتراك / العداد أو الرقم القومي', 'Account/Meter No. or National ID'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                TextField(controller: _officeCtrl, decoration: const InputDecoration(labelText: 'فرع الشهر العقاري أو المزود (اختياري)', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _officeCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('فرع الشهر العقاري أو المزود (اختياري)', 'Notary branch or provider (optional)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 if (_serviceKind == 'bill')
-                  TextField(controller: _amountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'قيمة الفاتورة (ج.م)', border: OutlineInputBorder(), isDense: true))
+                  TextField(
+                    controller: _amountCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: _t('قيمة الفاتورة', 'Bill Amount'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  )
                 else
-                  TextField(controller: _dateCtrl, decoration: const InputDecoration(labelText: 'تاريخ الموعد', border: OutlineInputBorder(), isDense: true)),
+                  TextField(
+                    controller: _dateCtrl,
+                    decoration: InputDecoration(
+                      labelText: _t('تاريخ الموعد', 'Appointment Date'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
                 const SizedBox(height: 8),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
                   onPressed: _submitServiceRequest,
-                  child: const Text('تسجيل الفاتورة / الخدمة الحكومية'),
+                  child: Text(_t('تسجيل الطلب', 'Submit Request')),
                 ),
                 const Divider(),
                 ..._serviceRequests.map(
                   (sr) => ListTile(
                     dense: true,
-                    title: Text('${sr['service_name']} • ${sr['subscriber_or_national_id']}'),
-                    subtitle: Text('الحالة: ${sr['status']}${sr['appointment_date'] != null ? " • موعد: ${sr['appointment_date']}" : ""}'),
+                    title: Text('${_serviceLabel(sr['service_name']?.toString() ?? '')} • ${sr['subscriber_or_national_id']}'),
+                    subtitle: Text('${_t("الحالة", "Status")}: ${sr['status']}${sr['appointment_date'] != null ? " • ${sr['appointment_date']}" : ""}'),
                   ),
                 ),
               ],
@@ -1000,7 +1122,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
-  Widget _buildCaptainAndBusTab() {
+  Widget _buildCaptainAndBus() {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -1010,19 +1132,19 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('بوابة الكابتن', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text(_t('بوابة الكابتن', 'Captain Portal'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 SwitchListTile(
-                  title: Text(_captainOnline ? 'متصل لاستقبال الطلبات' : 'غير متصل'),
+                  title: Text(_captainOnline ? _t('متصل لاستقبال الطلبات', 'Online for Requests') : _t('غير متصل', 'Offline')),
                   value: _captainOnline,
                   onChanged: (v) => setState(() => _captainOnline = v),
                 ),
                 DropdownButtonFormField<String>(
                   value: _captainVehicle,
-                  items: const [
-                    DropdownMenuItem(value: 'motorcycle', child: Text('مركبة الكابتن: موتسيكل')),
-                    DropdownMenuItem(value: 'car', child: Text('مركبة الكابتن: ملاكي')),
-                    DropdownMenuItem(value: 'quarter_truck', child: Text('مركبة الكابتن: ربع نقل')),
-                    DropdownMenuItem(value: 'jumbo', child: Text('مركبة الكابتن: جامبو')),
+                  items: [
+                    DropdownMenuItem(value: 'motorcycle', child: Text('${_t("المركبة", "Vehicle")}: ${_t("موتسيكل", "Motorcycle")}')),
+                    DropdownMenuItem(value: 'car', child: Text('${_t("المركبة", "Vehicle")}: ${_t("ملاكي", "Car")}')),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text('${_t("المركبة", "Vehicle")}: ${_t("ربع نقل", "Quarter Truck")}')),
+                    DropdownMenuItem(value: 'jumbo', child: Text('${_t("المركبة", "Vehicle")}: ${_t("جامبو", "Jumbo Truck")}')),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _captainVehicle = v);
@@ -1034,16 +1156,25 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                         color: const Color(0xFFF4FBF8),
                         child: ListTile(
                           title: Text('${_rideLabel(r['ride_type']?.toString() ?? '')} • ${r['pickup_location']} ← ${r['dropoff_location']}'),
-                          subtitle: Text('الحالة: ${r['status']}'),
+                          subtitle: Text('${_t("الحالة", "Status")}: ${r['status']}'),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               if (r['status'] == 'searching')
-                                ElevatedButton(onPressed: () => _updateRideStatus(r['id'].toString(), 'accepted'), child: const Text('قبول')),
+                                ElevatedButton(
+                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'accepted'),
+                                  child: Text(_t('قبول', 'Accept')),
+                                ),
                               if (r['status'] == 'accepted')
-                                ElevatedButton(onPressed: () => _updateRideStatus(r['id'].toString(), 'in_progress'), child: const Text('بدء')),
+                                ElevatedButton(
+                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'in_progress'),
+                                  child: Text(_t('بدء', 'Start')),
+                                ),
                               if (r['status'] == 'in_progress')
-                                ElevatedButton(onPressed: () => _updateRideStatus(r['id'].toString(), 'completed'), child: const Text('إنهاء')),
+                                ElevatedButton(
+                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'completed'),
+                                  child: Text(_t('إنهاء', 'Complete')),
+                                ),
                             ],
                           ),
                         ),
@@ -1060,24 +1191,44 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('تتبع الباص برقم الباص + المشتركين ومحطاتهم', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text(
+                  _t('تتبع الباص برقم الباص + المشتركين ومحطاتهم', 'Bus Tracking by Bus No. + Subscribers & Stations'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
                 const SizedBox(height: 8),
-                TextField(controller: _busNumCtrl, decoration: const InputDecoration(labelText: 'رقم الباص (مثال: BUS-101)', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _busNumCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('رقم الباص (مثال: BUS-101)', 'Bus Number (e.g. BUS-101)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                TextField(controller: _busOrgCtrl, decoration: const InputDecoration(labelText: 'اسم الشركة أو المدرسة', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _busOrgCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('اسم الشركة أو المدرسة', 'Company or School Name'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: green, foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
                   onPressed: _addBusRoute,
-                  child: const Text('إضافة الباص'),
+                  child: Text(_t('إضافة الباص', 'Add Bus')),
                 ),
                 const SizedBox(height: 10),
                 if (_busRoutes.isNotEmpty)
                   DropdownButtonFormField<String>(
                     value: _selectedRouteId,
-                    decoration: const InputDecoration(labelText: 'اختر رقم الباص لمتابعته وحده', border: OutlineInputBorder()),
+                    decoration: InputDecoration(
+                      labelText: _t('اختر رقم الباص لمتابعته وحده', 'Select Bus Number to Track Individually'),
+                      border: const OutlineInputBorder(),
+                    ),
                     items: _busRoutes
-                        .map((b) => DropdownMenuItem(value: b['id']?.toString(), child: Text('باص رقم ${b['bus_number'] ?? '-'} • ${b['org_name'] ?? ''}')))
+                        .map((b) => DropdownMenuItem(value: b['id']?.toString(), child: Text('${_t("باص", "Bus")} #${b['bus_number'] ?? '-'} • ${b['org_name'] ?? ''}')))
                         .toList(),
                     onChanged: (v) {
                       if (v != null) {
@@ -1087,40 +1238,61 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     },
                   ),
                 const SizedBox(height: 10),
-                const Text('المحطات:', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text(_t('المحطات:', 'Stations:'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 ..._busStations.map(
                   (st) => ListTile(
                     dense: true,
                     title: Text('${st['station_name']} (${st['scheduled_time_label'] ?? ''})'),
-                    subtitle: Text(st['arrived_at'] == null ? 'لم يصل بعد' : 'وصل: ${st['arrived_at']}'),
+                    subtitle: Text(st['arrived_at'] == null ? _t('لم يصل بعد', 'Not arrived yet') : '${_t("وصل", "Arrived")}: ${st['arrived_at']}'),
                     trailing: st['arrived_at'] == null
-                        ? ElevatedButton(onPressed: () => _markStationArrived(st), child: const Text('تأكيد الوصول'))
-                        : const Icon(Icons.check_circle, color: green),
+                        ? ElevatedButton(onPressed: () => _markStationArrived(st), child: Text(_t('تأكيد الوصول', 'Mark Arrived')))
+                        : const Icon(Icons.check_circle, color: _green),
                   ),
                 ),
                 const Divider(),
-                const Text('إضافة مشترك في هذا الباص وتحديد محطته الخاصة:', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text(_t('إضافة مشترك في هذا الباص وتحديد محطته الخاصة:', 'Add Bus Subscriber & Custom Station:'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
-                TextField(controller: _subNameCtrl, decoration: const InputDecoration(labelText: 'اسم المشترك', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _subNameCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('اسم المشترك', 'Subscriber Name'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                TextField(controller: _subPhoneCtrl, decoration: const InputDecoration(labelText: 'هاتف المشترك', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _subPhoneCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('هاتف المشترك', 'Subscriber Phone'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                TextField(controller: _subStationCtrl, decoration: const InputDecoration(labelText: 'اسم المحطة الخاصة بالمشترك', border: OutlineInputBorder(), isDense: true)),
+                TextField(
+                  controller: _subStationCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('محطة المشترك الخاصة', 'Subscriber Station'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
                 const SizedBox(height: 6),
-                ElevatedButton(onPressed: _addSubscriber, child: const Text('إضافة المشترك')),
+                ElevatedButton(onPressed: _addSubscriber, child: Text(_t('إضافة المشترك', 'Add Subscriber'))),
                 const SizedBox(height: 8),
-                const Text('المشتركون المسجلون في الباص:', style: TextStyle(fontWeight: FontWeight.bold)),
+                Text(_t('المشتركون المسجلون في الباص:', 'Subscribers on This Bus:'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 ..._busSubscribers.map(
                   (s) => ListTile(
                     dense: true,
-                    leading: const Icon(Icons.person_pin_circle, color: green),
+                    leading: const Icon(Icons.person_pin_circle, color: _green),
                     title: Text('${s['subscriber_name']}'),
-                    subtitle: Text('محطته الخاصة: ${s['station_name']} • هاتف: ${s['subscriber_phone'] ?? '-'}'),
+                    subtitle: Text('${_t("محطته", "Station")}: ${s['station_name']} • ${s['subscriber_phone'] ?? '-'}'),
                   ),
                 ),
                 if (_busAlerts.isNotEmpty) ...[
                   const Divider(),
-                  const Text('إشعارات المحطات:', style: TextStyle(fontWeight: FontWeight.bold)),
+                  Text(_t('إشعارات المحطات:', 'Station Notifications:'), style: const TextStyle(fontWeight: FontWeight.bold)),
                   ..._busAlerts.map((a) => Text('• $a', style: const TextStyle(fontSize: 12))),
                 ],
               ],
@@ -1133,20 +1305,33 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [_buildFeedAndBookingsTab(), _buildWalletRidesAndServicesTab(), _buildCaptainAndBusTab()];
+    final tabs = [_buildFeedAndBookings(), _buildWalletRidesAndServices(), _buildCaptainAndBus()];
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        appBar: AppBar(title: const Text('EG MASR'), backgroundColor: green, foregroundColor: Colors.white),
-        body: pages[_tab],
+        appBar: AppBar(
+          title: const Text('EG MASR'),
+          backgroundColor: _green,
+          foregroundColor: Colors.white,
+          actions: [
+            TextButton(
+              onPressed: () => setState(() => _lang = _isAr ? 'en' : 'ar'),
+              child: Text(
+                _isAr ? 'EN' : 'عربي',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        body: tabs[_tabIndex],
         bottomNavigationBar: BottomNavigationBar(
-          currentIndex: _tab,
-          selectedItemColor: green,
-          onTap: (i) => setState(() => _tab = i),
-          items: const [
-            BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'الموجز والحجز'),
-            BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet), label: 'المحفظة والخدمات'),
-            BottomNavigationBarItem(icon: Icon(Icons.directions_bus), label: 'الكابتن والباص'),
+          currentIndex: _tabIndex,
+          selectedItemColor: _green,
+          onTap: (i) => setState(() => _tabIndex = i),
+          items: [
+            BottomNavigationBarItem(icon: const Icon(Icons.dynamic_feed), label: _t('الموجز والحجز', 'Feed & Book')),
+            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Bills')),
+            BottomNavigationBarItem(icon: const Icon(Icons.directions_bus), label: _t('الكابتن والباص', 'Captain & Bus')),
           ],
         ),
       ),
