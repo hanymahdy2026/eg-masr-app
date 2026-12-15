@@ -12,11 +12,11 @@ Future<void> main() async {
     url: kSupabaseUrl,
     anonKey: kSupabaseAnonKey,
   );
-  runApp(const EgMasrApp());
+  runApp(const EgMasrSuperApp());
 }
 
-class EgMasrApp extends StatelessWidget {
-  const EgMasrApp({super.key});
+class EgMasrSuperApp extends StatelessWidget {
+  const EgMasrSuperApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -27,38 +27,41 @@ class EgMasrApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF006A4E)),
         useMaterial3: true,
       ),
-      home: const EgMasrHomePage(),
+      home: const EgMasrMainScreen(),
     );
   }
 }
 
-class EgMasrHomePage extends StatefulWidget {
-  const EgMasrHomePage({super.key});
+class EgMasrMainScreen extends StatefulWidget {
+  const EgMasrMainScreen({super.key});
 
   @override
-  State<EgMasrHomePage> createState() => _EgMasrHomePageState();
+  State<EgMasrMainScreen> createState() => _EgMasrMainScreenState();
 }
 
-class _EgMasrHomePageState extends State<EgMasrHomePage> {
+class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   static const Color _green = Color(0xFF006A4E);
 
-  String _lang = 'ar'; // 'ar' أو 'en'
+  String _lang = 'ar';
   bool get _isAr => _lang == 'ar';
-
   String _t(String ar, String en) => _isAr ? ar : en;
 
-  int _tabIndex = 0;
+  int _tab = 0;
+  DateTime? _lastSync;
 
   final String _userName = 'Hany Mahdy';
   final String _userPhone = '01012055498';
   late String _barcode;
+  String? _walletId;
   double _balance = 1250.00;
   String? _pinHash;
 
   final TextEditingController _postTextCtrl = TextEditingController();
   final TextEditingController _postMediaUrlCtrl = TextEditingController();
   String _postMediaType = 'text';
+  String _postFilter = 'all';
   final List> _posts = [];
+  final Set<String> _likedPostIds = {};
 
   final List> _venues = [
     {
@@ -71,6 +74,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
       'details_en': 'Double room with direct view and free Wi-Fi.',
       'price_ar': '1450 ج.م / الليلة',
       'price_en': '1450 EGP / night',
+      'rate_amount': 1450.0,
     },
     {
       'category': 'restaurant',
@@ -82,6 +86,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
       'details_en': 'Family seating and advance table booking.',
       'price_ar': '680 ج.م / للفردين',
       'price_en': '680 EGP / 2 guests',
+      'rate_amount': 680.0,
     },
     {
       'category': 'cafe',
@@ -93,6 +98,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
       'details_en': 'Quiet workspace with private corner booking.',
       'price_ar': '220 ج.م / للعرض',
       'price_en': '220 EGP / deal',
+      'rate_amount': 220.0,
     },
   ];
   final List> _bookings = [];
@@ -101,11 +107,15 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
   final TextEditingController _walletPhoneCtrl = TextEditingController();
   String _cardBrand = 'visa';
   final TextEditingController _cardNumCtrl = TextEditingController();
+  final TextEditingController _topupAmountCtrl = TextEditingController(text: '250');
+  String _selectedPaySource = 'wallet_balance';
   final List> _paymentMethods = [];
+  final List> _transactions = [];
 
   String _rideType = 'motorcycle';
   final TextEditingController _pickupCtrl = TextEditingController();
   final TextEditingController _dropoffCtrl = TextEditingController();
+  final TextEditingController _distanceKmCtrl = TextEditingController(text: '10');
   final List> _rides = [];
 
   String _serviceKind = 'bill';
@@ -118,6 +128,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
 
   bool _captainOnline = false;
   String _captainVehicle = 'car';
+  double _captainEarnings = 0.0;
 
   final TextEditingController _busNumCtrl = TextEditingController();
   final TextEditingController _busOrgCtrl = TextEditingController();
@@ -136,7 +147,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
     super.initState();
     _barcode = _genBarcode(_userPhone);
     _pinHash = _encodePin('1234');
-    _loadAllData();
+    _syncAll();
   }
 
   @override
@@ -145,8 +156,10 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
     _postMediaUrlCtrl.dispose();
     _walletPhoneCtrl.dispose();
     _cardNumCtrl.dispose();
+    _topupAmountCtrl.dispose();
     _pickupCtrl.dispose();
     _dropoffCtrl.dispose();
+    _distanceKmCtrl.dispose();
     _refCtrl.dispose();
     _officeCtrl.dispose();
     _dateCtrl.dispose();
@@ -167,11 +180,42 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
 
   String _encodePin(String pin) => base64Encode(utf8.encode(pin.trim()));
 
-  void _notify(String msg) {
+  void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(msg), backgroundColor: _green),
     );
+  }
+
+  double _estimateFare(String type, double km) {
+    final safeKm = km <= 0 ? 5.0 : km;
+    switch (type) {
+      case 'motorcycle':
+        return 15.0 + (safeKm * 3.5);
+      case 'car':
+        return 25.0 + (safeKm * 6.0);
+      case 'quarter_truck':
+        return 80.0 + (safeKm * 12.0);
+      case 'jumbo':
+        return 180.0 + (safeKm * 22.0);
+      default:
+        return 20.0 + (safeKm * 5.0);
+    }
+  }
+
+  String _rideLabel(String type) {
+    switch (type) {
+      case 'motorcycle':
+        return _t('موتسيكل', 'Motorcycle');
+      case 'car':
+        return _t('ملاكي', 'Car');
+      case 'quarter_truck':
+        return _t('ربع نقل', 'Quarter Truck');
+      case 'jumbo':
+        return _t('جامبو', 'Jumbo Truck');
+      default:
+        return type;
+    }
   }
 
   String _serviceLabel(String key) {
@@ -201,24 +245,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
     }
   }
 
-  String _rideLabel(String type) {
-    switch (type) {
-      case 'motorcycle':
-        return _t('موتسيكل', 'Motorcycle');
-      case 'car':
-        return _t('ملاكي', 'Car');
-      case 'quarter_truck':
-        return _t('ربع نقل', 'Quarter Truck');
-      case 'jumbo':
-        return _t('جامبو', 'Jumbo Truck');
-      default:
-        return type;
-    }
-  }
-
-  Future<void> _loadAllData() async {
+  Future<void> _syncAll() async {
     await Future.wait([
-      _loadWallet(),
+      _loadWalletAndTx(),
       _loadPosts(),
       _loadBookings(),
       _loadPaymentMethods(),
@@ -226,9 +255,11 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
       _loadServiceRequests(),
       _loadBusRoutes(),
     ]);
+    if (!mounted) return;
+    setState(() => _lastSync = DateTime.now());
   }
 
-  Future<void> _loadWallet() async {
+  Future<void> _loadWalletAndTx() async {
     try {
       final db = Supabase.instance.client;
       var w = await db.from('wallets').select().eq('user_phone', _userPhone).maybeSingle();
@@ -244,20 +275,94 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
             .select()
             .single();
       }
+      final wId = w['id']?.toString();
+      List> txRows = [];
+      if (wId != null) {
+        final rawTx = await db
+            .from('wallet_transactions')
+            .select()
+            .eq('wallet_id', wId)
+            .order('created_at', ascending: false);
+        txRows = List>.from(rawTx);
+      }
       if (!mounted) return;
       setState(() {
+        _walletId = wId;
         _balance = double.tryParse(w!['balance'].toString()) ?? _balance;
         _barcode = w['account_barcode']?.toString() ?? _barcode;
         _pinHash = w['pin_hash']?.toString() ?? _pinHash;
+        _transactions
+          ..clear()
+          ..addAll(txRows);
       });
     } catch (_) {}
+  }
+
+  Future<void> _recordWalletTx({
+    required String txType,
+    required double amount,
+    required String note,
+    bool deductFromBalance = false,
+  }) async {
+    if (amount <= 0) return;
+    final newBal = deductFromBalance ? (_balance - amount) : (_balance + amount);
+    if (deductFromBalance && newBal < 0) {
+      throw Exception(_t('رصيد المحفظة غير كافٍ', 'Insufficient wallet balance'));
+    }
+    final db = Supabase.instance.client;
+    if (_walletId != null) {
+      await db.from('wallets').update({'balance': newBal}).eq('id', _walletId!);
+      final tx = await db
+          .from('wallet_transactions')
+          .insert({
+            'wallet_id': _walletId,
+            'type': txType,
+            'amount': amount,
+            'note': note,
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() {
+        _balance = newBal;
+        _transactions.insert(0, tx);
+      });
+    } else if (mounted) {
+      setState(() {
+        _balance = newBal;
+        _transactions.insert(0, {
+          'type': txType,
+          'amount': amount,
+          'note': note,
+          'created_at': DateTime.now().toIso8601String(),
+        });
+      });
+    }
+  }
+
+  Future<void> _topupWallet() async {
+    final amt = double.tryParse(_topupAmountCtrl.text.trim()) ?? 0;
+    if (amt <= 0) {
+      _snack(_t('أدخل مبلغ شحن صحيح', 'Enter a valid top-up amount'));
+      return;
+    }
+    try {
+      await _recordWalletTx(
+        txType: 'deposit',
+        amount: amt,
+        note: '${_t("شحن محفظة", "Wallet top-up")} ($amt)',
+      );
+      _snack(_t('تم شحن المحفظة بنجاح', 'Wallet topped up'));
+    } catch (e) {
+      _snack('$e');
+    }
   }
 
   Future<void> _publishPost() async {
     final txt = _postTextCtrl.text.trim();
     final url = _postMediaUrlCtrl.text.trim();
     if (txt.isEmpty && url.isEmpty) {
-      _notify(_t('اكتب نصاً أو أدخل رابط وسائط', 'Write text or enter a media URL'));
+      _snack(_t('اكتب نصاً أو أدخل رابط وسائط', 'Write text or enter a media URL'));
       return;
     }
     try {
@@ -278,9 +383,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
         _postTextCtrl.clear();
         _postMediaUrlCtrl.clear();
       });
-      _notify(_t('تم نشر المنشور', 'Post published'));
+      _snack(_t('تم نشر المنشور', 'Post published'));
     } catch (e) {
-      _notify('${_t("خطأ في النشر", "Publish error")}: $e');
+      _snack('${_t("خطأ في النشر", "Publish error")}: $e');
     }
   }
 
@@ -318,8 +423,10 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
   void _openVenueDialog(Map<String, dynamic> venue) {
     final dateCtrl = TextEditingController(text: '2026-12-22');
     final guestsCtrl = TextEditingController(text: '2');
+    final ratingCtrl = TextEditingController(text: '5');
     final notesCtrl = TextEditingController();
     final venueName = _t(venue['name_ar'].toString(), venue['name_en'].toString());
+    final rateAmt = (venue['rate_amount'] as double?) ?? 250.0;
 
     showDialog(
       context: context,
@@ -361,9 +468,19 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                 ),
                 const SizedBox(height: 8),
                 TextField(
+                  controller: ratingCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: _t('تقييم متوقع (1 - 5)', 'Rating (1 - 5)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
                   controller: notesCtrl,
                   decoration: InputDecoration(
-                    labelText: _t('ملاحظات', 'Notes'),
+                    labelText: _t('ملاحظات أو مراجعة', 'Notes or Review'),
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -377,7 +494,17 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
               style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
               onPressed: () async {
                 final guests = int.tryParse(guestsCtrl.text.trim()) ?? 1;
+                final stars = (int.tryParse(ratingCtrl.text.trim()) ?? 5).clamp(1, 5);
+                final noteText = '${notesCtrl.text.trim()} | ★$stars';
                 try {
+                  if (_selectedPaySource == 'wallet_balance') {
+                    await _recordWalletTx(
+                      txType: 'delivery_payment',
+                      amount: rateAmt,
+                      note: '${_t("حجز", "Booking")}: $venueName',
+                      deductFromBalance: true,
+                    );
+                  }
                   final row = await Supabase.instance.client
                       .from('bookings')
                       .insert({
@@ -386,17 +513,17 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                         'venue_name': venueName,
                         'booking_date': dateCtrl.text.trim(),
                         'guests_count': guests,
-                        'notes': notesCtrl.text.trim(),
+                        'notes': noteText,
                         'status': 'confirmed',
                       })
                       .select()
                       .single();
                   if (mounted) {
                     setState(() => _bookings.insert(0, row));
-                    _notify('${_t("تم تأكيد حجز", "Booking confirmed")}: $venueName');
+                    _snack('${_t("تم تأكيد حجز", "Booking confirmed")}: $venueName');
                   }
                 } catch (e) {
-                  _notify('${_t("خطأ في الحجز", "Booking error")}: $e');
+                  _snack('$e');
                 }
                 if (ctx.mounted) Navigator.pop(ctx);
               },
@@ -444,9 +571,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
           .single();
       if (!mounted) return;
       setState(() => _paymentMethods.insert(0, row));
-      _notify('${_t("تم ربط", "Linked")} $provider');
+      _snack('${_t("تم ربط", "Linked")} $provider');
     } catch (e) {
-      _notify('${_t("تعذر الربط", "Link error")}: $e');
+      _snack('${_t("تعذر الربط", "Link error")}: $e');
     }
   }
 
@@ -454,8 +581,11 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
     try {
       await Supabase.instance.client.from('payment_methods').delete().eq('id', id);
       if (!mounted) return;
-      setState(() => _paymentMethods.removeWhere((m) => m['id']?.toString() == id));
-      _notify(_t('تم الحذف', 'Deleted'));
+      setState(() {
+        _paymentMethods.removeWhere((m) => m['id']?.toString() == id);
+        if (_selectedPaySource == id) _selectedPaySource = 'wallet_balance';
+      });
+      _snack(_t('تم الحذف', 'Deleted'));
     } catch (_) {}
   }
 
@@ -477,8 +607,10 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
   Future<void> _requestRide() async {
     final pickup = _pickupCtrl.text.trim();
     final dropoff = _dropoffCtrl.text.trim();
+    final km = double.tryParse(_distanceKmCtrl.text.trim()) ?? 10.0;
+    final fare = _estimateFare(_rideType, km);
     if (pickup.isEmpty || dropoff.isEmpty) {
-      _notify(_t('أدخل نقطة الانطلاق والوجهة', 'Enter pickup and dropoff locations'));
+      _snack(_t('أدخل نقطة الانطلاق والوجهة', 'Enter pickup and dropoff locations'));
       return;
     }
     try {
@@ -495,26 +627,33 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
           .single();
       if (!mounted) return;
       setState(() {
-        _rides.insert(0, row);
+        _rides.insert(0, {...row, 'estimated_fare': fare});
         _pickupCtrl.clear();
         _dropoffCtrl.clear();
       });
-      _notify('${_t("تم طلب مشوار", "Ride requested")}: ${_rideLabel(_rideType)}');
+      _snack('${_t("تم طلب مشوار", "Ride requested")}: ${_rideLabel(_rideType)} (${fare.toStringAsFixed(0)} ${_t("ج.م", "EGP")})');
     } catch (e) {
-      _notify('${_t("تعذر طلب المشوار", "Ride error")}: $e');
+      _snack('${_t("تعذر طلب المشوار", "Ride error")}: $e');
     }
   }
 
-  Future<void> _updateRideStatus(String rideId, String status) async {
+  Future<void> _updateRideStatus(Map<String, dynamic> ride, String status) async {
+    final rideId = ride['id']?.toString();
+    if (rideId == null) return;
+    final km = double.tryParse(_distanceKmCtrl.text.trim()) ?? 10.0;
+    final fare = (ride['estimated_fare'] as double?) ?? _estimateFare(ride['ride_type']?.toString() ?? 'car', km);
     try {
       await Supabase.instance.client
           .from('rides')
           .update({'captain_phone': _userPhone, 'status': status})
           .eq('id', rideId);
+      if (status == 'completed' && mounted) {
+        setState(() => _captainEarnings += fare);
+      }
       await _loadRides();
-      _notify('${_t("الحالة", "Status")}: $status');
+      _snack('${_t("الحالة", "Status")}: $status');
     } catch (e) {
-      _notify('${_t("تعذر التحديث", "Update error")}: $e');
+      _snack('${_t("تعذر التحديث", "Update error")}: $e');
     }
   }
 
@@ -537,11 +676,19 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
   Future<void> _submitServiceRequest() async {
     final ref = _refCtrl.text.trim();
     if (ref.isEmpty) {
-      _notify(_t('أدخل رقم الاشتراك أو الرقم القومي', 'Enter subscriber/meter number or national ID'));
+      _snack(_t('أدخل رقم الاشتراك أو الرقم القومي', 'Enter subscriber/meter number or national ID'));
       return;
     }
     final amt = _serviceKind == 'bill' ? (double.tryParse(_amountCtrl.text.trim()) ?? 0) : 0.0;
     try {
+      if (_selectedPaySource == 'wallet_balance' && amt > 0) {
+        await _recordWalletTx(
+          txType: 'delivery_payment',
+          amount: amt,
+          note: '${_t("سداد", "Pay")}: ${_serviceLabel(_serviceName)} ($ref)',
+          deductFromBalance: true,
+        );
+      }
       final row = await Supabase.instance.client
           .from('service_requests')
           .insert({
@@ -562,9 +709,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
         _refCtrl.clear();
         _officeCtrl.clear();
       });
-      _notify('${_t("تم تسجيل الطلب", "Submitted")}: ${_serviceLabel(_serviceName)}');
+      _snack('${_t("تم تسجيل الطلب", "Submitted")}: ${_serviceLabel(_serviceName)}');
     } catch (e) {
-      _notify('${_t("تعذر التسجيل", "Submit error")}: $e');
+      _snack('$e');
     }
   }
 
@@ -575,16 +722,20 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
           .select()
           .order('created_at', ascending: false);
       if (!mounted) return;
+      final list = List>.from(routes);
+      final validIds = list.map((r) => r['id']?.toString()).whereType<String>().toList();
+      String? chosen = _selectedRouteId;
+      if (chosen == null || !validIds.contains(chosen)) {
+        chosen = validIds.isNotEmpty ? validIds.first : null;
+      }
       setState(() {
         _busRoutes
           ..clear()
-          ..addAll(List>.from(routes));
-        if (_selectedRouteId == null && _busRoutes.isNotEmpty) {
-          _selectedRouteId = _busRoutes.first['id']?.toString();
-        }
+          ..addAll(list);
+        _selectedRouteId = chosen;
       });
-      if (_selectedRouteId != null) {
-        await _loadBusDetails(_selectedRouteId!);
+      if (chosen != null) {
+        await _loadBusDetails(chosen);
       }
     } catch (_) {}
   }
@@ -593,7 +744,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
     final busNum = _busNumCtrl.text.trim();
     final orgName = _busOrgCtrl.text.trim();
     if (busNum.isEmpty || orgName.isEmpty) {
-      _notify(_t('أدخل رقم الباص واسم الجهة', 'Enter bus number and organization name'));
+      _snack(_t('أدخل رقم الباص واسم الجهة', 'Enter bus number and organization name'));
       return;
     }
     try {
@@ -612,6 +763,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
         await Supabase.instance.client.from('bus_route_stations').insert([
           {'route_id': newId, 'station_name': _t('المحطة 1', 'Station 1'), 'scheduled_time_label': '07:30 AM', 'stop_order': 1},
           {'route_id': newId, 'station_name': _t('المحطة 2', 'Station 2'), 'scheduled_time_label': '07:50 AM', 'stop_order': 2},
+          {'route_id': newId, 'station_name': _t('المحطة 3', 'Station 3'), 'scheduled_time_label': '08:10 AM', 'stop_order': 3},
         ]);
       }
       if (!mounted) return;
@@ -621,9 +773,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
         _busOrgCtrl.clear();
       });
       await _loadBusRoutes();
-      _notify('${_t("تم إضافة الباص رقم", "Added bus #")}: $busNum');
+      _snack('${_t("تم إضافة الباص رقم", "Added bus #")}: $busNum');
     } catch (e) {
-      _notify('${_t("تعذر إضافة الباص", "Bus error")}: $e');
+      _snack('${_t("تعذر إضافة الباص", "Bus error")}: $e');
     }
   }
 
@@ -665,7 +817,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
     final phone = _subPhoneCtrl.text.trim();
     final station = _subStationCtrl.text.trim();
     if (_selectedRouteId == null || name.isEmpty || station.isEmpty) {
-      _notify(_t('اختر الباص وأدخل اسم المشترك ومحطته', 'Select a bus and enter subscriber name & station'));
+      _snack(_t('اختر الباص وأدخل اسم المشترك ومحطته', 'Select a bus and enter subscriber name & station'));
       return;
     }
     final route = _busRoutes.firstWhere(
@@ -685,9 +837,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
       _subPhoneCtrl.clear();
       _subStationCtrl.clear();
       await _loadBusDetails(_selectedRouteId!);
-      _notify(_t('تم تسجيل المشترك ومحطته', 'Subscriber & station saved'));
+      _snack(_t('تم تسجيل المشترك ومحطته', 'Subscriber & station saved'));
     } catch (e) {
-      _notify('${_t("تعذر التسجيل", "Subscriber error")}: $e');
+      _snack('${_t("تعذر التسجيل", "Subscriber error")}: $e');
     }
   }
 
@@ -697,6 +849,15 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
     final stName = station['station_name']?.toString() ?? _t('محطة', 'Station');
     final now = DateTime.now();
     final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final matchedSubs = _busSubscribers
+        .where((s) => s['station_name']?.toString().trim().toLowerCase() == stName.trim().toLowerCase())
+        .map((s) => s['subscriber_name']?.toString() ?? '')
+        .where((n) => n.isNotEmpty)
+        .toList();
+    final subNote = matchedSubs.isEmpty
+        ? ''
+        : ' (${_t("تنبيه للمشتركين", "Alert for")}: ${matchedSubs.join(", ")})';
+
     try {
       await Supabase.instance.client
           .from('bus_route_stations')
@@ -704,19 +865,35 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
           .eq('id', stId);
       await Supabase.instance.client.from('bus_tracking_notifications').insert({
         'route_id': _selectedRouteId,
-        'notification_text': _t('وصول الباص إلى $stName الساعة $timeStr', 'Bus arrived at $stName at $timeStr'),
+        'notification_text': _t(
+          'وصول الباص إلى $stName الساعة $timeStr$subNote',
+          'Bus arrived at $stName at $timeStr$subNote',
+        ),
       });
       await _loadBusDetails(_selectedRouteId!);
-      _notify(_t('تم تأكيد الوصول إلى $stName', 'Arrived at $stName'));
+      _snack(_t('تم تأكيد الوصول إلى $stName', 'Arrived at $stName'));
     } catch (e) {
-      _notify('${_t("تعذر التحديث", "Arrival error")}: $e');
+      _snack('${_t("تعذر التحديث", "Arrival error")}: $e');
     }
   }
 
   Widget _buildFeedAndBookings() {
+    final visiblePosts = _posts.where((p) {
+      if (_postFilter == 'all') return true;
+      return (p['media_type']?.toString() ?? 'text') == _postFilter;
+    }).toList();
+
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        if (_lastSync != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              '${_t("آخر مزامنة", "Last sync")}: ${_lastSync!.hour.toString().padLeft(2, '0')}:${_lastSync!.minute.toString().padLeft(2, '0')}',
+              style: const TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -787,18 +964,38 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
         ),
         if (_bookings.isNotEmpty) ...[
           const SizedBox(height: 8),
-          Text(_t('حجوزاتي:', 'My Bookings:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text(_t('حجوزاتي وتقييماتي:', 'My Bookings & Reviews:'), style: const TextStyle(fontWeight: FontWeight.bold)),
           ..._bookings.map(
             (b) => Card(
               child: ListTile(
                 title: Text('${b['venue_name']} • ${b['booking_date']}'),
-                subtitle: Text('${_t("العدد", "Guests")}: ${b['guests_count']} • ${b['status']}'),
+                subtitle: Text('${_t("العدد", "Guests")}: ${b['guests_count']} • ${b['notes'] ?? ''}'),
               ),
             ),
           ),
         ],
         const SizedBox(height: 10),
-        ..._posts.map((p) {
+        DropdownButtonFormField<String>(
+          value: _postFilter,
+          decoration: InputDecoration(
+            labelText: _t('تصفية منشورات الموجز', 'Filter feed posts'),
+            border: const OutlineInputBorder(),
+            isDense: true,
+          ),
+          items: [
+            DropdownMenuItem(value: 'all', child: Text(_t('الكل', 'All'))),
+            DropdownMenuItem(value: 'text', child: Text(_t('نصي', 'Text'))),
+            DropdownMenuItem(value: 'image', child: Text(_t('صور', 'Images'))),
+            DropdownMenuItem(value: 'video', child: Text(_t('فيديو', 'Video'))),
+          ],
+          onChanged: (v) {
+            if (v != null) setState(() => _postFilter = v);
+          },
+        ),
+        const SizedBox(height: 6),
+        ...visiblePosts.map((p) {
+          final id = p['id']?.toString() ?? p.hashCode.toString();
+          final liked = _likedPostIds.contains(id);
           final url = p['media_url']?.toString();
           return Card(
             child: Padding(
@@ -816,6 +1013,24 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                     else
                       SelectableText('${_t("رابط الوسائط", "Media URL")}: $url', style: const TextStyle(fontSize: 12, color: _green)),
                   ],
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      IconButton(
+                        icon: Icon(liked ? Icons.favorite : Icons.favorite_border, color: liked ? Colors.red : _green),
+                        onPressed: () {
+                          setState(() {
+                            if (liked) {
+                              _likedPostIds.remove(id);
+                            } else {
+                              _likedPostIds.add(id);
+                            }
+                          });
+                        },
+                      ),
+                      Text(liked ? '1' : '0'),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -840,6 +1055,22 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
       _serviceName = currentKeys.first;
     }
 
+    final paySources = <DropdownMenuItem<String>>[
+      DropdownMenuItem(value: 'wallet_balance', child: Text(_t('رصيد المحفظة (خصم تلقائي)', 'Wallet Balance (Auto-deduct)'))),
+      ..._paymentMethods.map(
+        (m) => DropdownMenuItem(
+          value: m['id']?.toString() ?? m['account_label'].toString(),
+          child: Text('${m['provider_name']} - ${m['account_label']}'),
+        ),
+      ),
+    ];
+    final validPayIds = paySources.map((e) => e.value).toList();
+    if (!validPayIds.contains(_selectedPaySource)) {
+      _selectedPaySource = 'wallet_balance';
+    }
+
+    final estFare = _estimateFare(_rideType, double.tryParse(_distanceKmCtrl.text.trim()) ?? 10.0);
+
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -856,6 +1087,30 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                   style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
                 ),
                 SelectableText('${_t("الباركود", "Barcode")}: $_barcode', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _topupAmountCtrl,
+                        keyboardType: TextInputType.number,
+                        style: const TextStyle(color: Colors.white),
+                        decoration: InputDecoration(
+                          labelText: _t('مبلغ شحن المحفظة', 'Top-up amount'),
+                          labelStyle: const TextStyle(color: Colors.white70),
+                          enabledBorder: const OutlineInputBorder(borderSide: BorderSide(color: Colors.white54)),
+                          focusedBorder: const OutlineInputBorder(borderSide: BorderSide(color: Colors.white)),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: _topupWallet,
+                      child: Text(_t('شحن', 'Top-up')),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -867,7 +1122,15 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('ربط محفظة أو بطاقة بنكية', 'Link Wallet or Bank Card'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(_t('وسيلة الدفع المفضلة وربط المحافظ/البطاقات', 'Preferred Payment & Linked Methods'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: _selectedPaySource,
+                  items: paySources,
+                  onChanged: (v) {
+                    if (v != null) setState(() => _selectedPaySource = v);
+                  },
+                ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _walletProvider,
@@ -910,13 +1173,13 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _cardBrand,
                   items: [
                     const DropdownMenuItem(value: 'visa', child: Text('Visa')),
                     const DropdownMenuItem(value: 'mastercard', child: Text('Mastercard')),
-                    DropdownMenuItem(value: 'meeza', child: Text(_t('ميزة', 'Meeza'))),
+                    const DropdownMenuItem(value: 'meeza', child: Text(_t('ميزة', 'Meeza'))),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _cardBrand = v);
@@ -966,6 +1229,17 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                     ),
                   ),
                 ),
+                if (_transactions.isNotEmpty) ...[
+                  const Divider(),
+                  Text(_t('سجل معاملات المحفظة:', 'Wallet Transactions:'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ..._transactions.take(8).map(
+                        (tx) => ListTile(
+                          dense: true,
+                          title: Text('${tx['type']} • ${tx['amount']} ${_t("ج.م", "EGP")}'),
+                          subtitle: Text(tx['note']?.toString() ?? ''),
+                        ),
+                      ),
+                ],
               ],
             ),
           ),
@@ -977,7 +1251,7 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('طلب مشوار (كل نوع منفصل)', 'Request Ride (Separate Types)'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(_t('طلب مشوار (كل نوع منفصل + تسعير تقديري)', 'Request Ride (Separate Types & Fare Estimate)'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _rideType,
@@ -1009,7 +1283,23 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                     isDense: true,
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _distanceKmCtrl,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: _t('المسافة التقريبية (كم)', 'Approx. distance (km)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${_t("التقدير", "Estimated fare")}: ${estFare.toStringAsFixed(0)} ${_t("ج.م", "EGP")}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, color: _green),
+                ),
+                const SizedBox(height: 6),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
                   onPressed: _requestRide,
@@ -1123,6 +1413,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
   }
 
   Widget _buildCaptainAndBus() {
+    final validRouteIds = _busRoutes.map((b) => b['id']?.toString()).whereType<String>().toList();
+    final safeRouteId = validRouteIds.contains(_selectedRouteId) ? _selectedRouteId : (validRouteIds.isNotEmpty ? validRouteIds.first : null);
+
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -1132,7 +1425,10 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('بوابة الكابتن', 'Captain Portal'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text(
+                  '${_t("بوابة الكابتن", "Captain Portal")} • ${_t("أرباح اليوم", "Earnings")}: ${_captainEarnings.toStringAsFixed(0)} ${_t("ج.م", "EGP")}',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
                 SwitchListTile(
                   title: Text(_captainOnline ? _t('متصل لاستقبال الطلبات', 'Online for Requests') : _t('غير متصل', 'Offline')),
                   value: _captainOnline,
@@ -1162,17 +1458,17 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                             children: [
                               if (r['status'] == 'searching')
                                 ElevatedButton(
-                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'accepted'),
+                                  onPressed: () => _updateRideStatus(r, 'accepted'),
                                   child: Text(_t('قبول', 'Accept')),
                                 ),
                               if (r['status'] == 'accepted')
                                 ElevatedButton(
-                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'in_progress'),
+                                  onPressed: () => _updateRideStatus(r, 'in_progress'),
                                   child: Text(_t('بدء', 'Start')),
                                 ),
                               if (r['status'] == 'in_progress')
                                 ElevatedButton(
-                                  onPressed: () => _updateRideStatus(r['id'].toString(), 'completed'),
+                                  onPressed: () => _updateRideStatus(r, 'completed'),
                                   child: Text(_t('إنهاء', 'Complete')),
                                 ),
                             ],
@@ -1220,9 +1516,9 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
                   child: Text(_t('إضافة الباص', 'Add Bus')),
                 ),
                 const SizedBox(height: 10),
-                if (_busRoutes.isNotEmpty)
+                if (safeRouteId != null)
                   DropdownButtonFormField<String>(
-                    value: _selectedRouteId,
+                    value: safeRouteId,
                     decoration: InputDecoration(
                       labelText: _t('اختر رقم الباص لمتابعته وحده', 'Select Bus Number to Track Individually'),
                       border: const OutlineInputBorder(),
@@ -1314,6 +1610,11 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
           backgroundColor: _green,
           foregroundColor: Colors.white,
           actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: _syncAll,
+              tooltip: _t('مزامنة', 'Sync'),
+            ),
             TextButton(
               onPressed: () => setState(() => _lang = _isAr ? 'en' : 'ar'),
               child: Text(
@@ -1323,11 +1624,11 @@ class _EgMasrHomePageState extends State<EgMasrHomePage> {
             ),
           ],
         ),
-        body: tabs[_tabIndex],
+        body: tabs[_tab],
         bottomNavigationBar: BottomNavigationBar(
-          currentIndex: _tabIndex,
+          currentIndex: _tab,
           selectedItemColor: _green,
-          onTap: (i) => setState(() => _tabIndex = i),
+          onTap: (i) => setState(() => _tab = i),
           items: [
             BottomNavigationBarItem(icon: const Icon(Icons.dynamic_feed), label: _t('الموجز والحجز', 'Feed & Book')),
             BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Bills')),
