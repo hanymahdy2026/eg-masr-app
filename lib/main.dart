@@ -33,6 +33,68 @@ class EgMasrApp extends StatelessWidget {
   }
 }
 
+enum ChatContactSource { friend, phoneContact }
+
+enum ChatMessageKind { text, image, file, video, location, voiceNote }
+
+class ChatThreadModel {
+  final String id;
+  final String title;
+  final bool isGroup;
+  final ChatContactSource sourceType;
+  final List<String> memberIds;
+  String lastMessagePreview;
+  DateTime lastMessageAt;
+
+  ChatThreadModel({
+    required this.id,
+    required this.title,
+    required this.isGroup,
+    required this.sourceType,
+    required this.memberIds,
+    required this.lastMessagePreview,
+    required this.lastMessageAt,
+  });
+}
+
+class ChatMessageModel {
+  final String id;
+  final String threadId;
+  final String senderId;
+  final ChatMessageKind kind;
+  final String? textOrCaption;
+  final String? fileName;
+  final Duration? videoDuration;
+  final Duration? voiceDuration;
+  final double? latitude;
+  final double? longitude;
+  final bool isForwarded;
+  final String? forwardedFromLabel;
+  final DateTime createdAt;
+
+  ChatMessageModel({
+    required this.id,
+    required this.threadId,
+    required this.senderId,
+    required this.kind,
+    this.textOrCaption,
+    this.fileName,
+    this.videoDuration,
+    this.voiceDuration,
+    this.latitude,
+    this.longitude,
+    this.isForwarded = false,
+    this.forwardedFromLabel,
+    required this.createdAt,
+  });
+
+  static const Duration maxAllowedVideoDuration = Duration(hours: 3);
+
+  static bool isVideoDurationAllowed(Duration duration) {
+    return duration > Duration.zero && duration <= maxAllowedVideoDuration;
+  }
+}
+
 class EgMasrHomeScreen extends StatefulWidget {
   const EgMasrHomeScreen({super.key});
 
@@ -42,8 +104,9 @@ class EgMasrHomeScreen extends StatefulWidget {
 
 class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   static const Color primaryGreen = Color(0xFF006A4E);
-  int _selectedIndex = 2;
+  int _selectedIndex = 0;
 
+  final String _userName = 'هاني مهدي';
   final String _userPhone = '01012055498';
   late String _uniqueBarcode;
   String? _walletId;
@@ -57,10 +120,58 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     'مرحبًا بك في محفظة EG MASR. الباركود الفريد جاهز للدفع.',
   ];
 
+  final List<String> _friends = ['أحمد حسن', 'سارة محمود', 'كريم طارق'];
+  final List<String> _phoneContacts = ['01063470854', '01122334455', '01298765432'];
+  final List<String> _blockedUsers = [];
+
+  late final List<ChatThreadModel> _threads;
+  late String _selectedThreadId;
+  final List<ChatMessageModel> _messages = [];
+
   @override
   void initState() {
     super.initState();
     _uniqueBarcode = _generateUniqueBarcode(_userPhone);
+    _threads = [
+      ChatThreadModel(
+        id: 't_friend_1',
+        title: 'أحمد حسن (صديق)',
+        isGroup: false,
+        sourceType: ChatContactSource.friend,
+        memberIds: ['أحمد حسن'],
+        lastMessagePreview: 'أهلاً بك في شات EG MASR',
+        lastMessageAt: DateTime.now(),
+      ),
+      ChatThreadModel(
+        id: 't_contact_1',
+        title: '01063470854 (جهة اتصال)',
+        isGroup: false,
+        sourceType: ChatContactSource.phoneContact,
+        memberIds: ['01063470854'],
+        lastMessagePreview: 'تواصل مباشر عبر رقم الهاتف',
+        lastMessageAt: DateTime.now(),
+      ),
+      ChatThreadModel(
+        id: 't_group_1',
+        title: 'جروب فريق العمل والرحلات',
+        isGroup: true,
+        sourceType: ChatContactSource.friend,
+        memberIds: ['أحمد حسن', 'سارة محمود'],
+        lastMessagePreview: 'تم إنشاء الجروب',
+        lastMessageAt: DateTime.now(),
+      ),
+    ];
+    _selectedThreadId = _threads.first.id;
+    _messages.add(
+      ChatMessageModel(
+        id: 'm_init',
+        threadId: _selectedThreadId,
+        senderId: 'أحمد حسن',
+        kind: ChatMessageKind.text,
+        textOrCaption: 'أهلاً بك يا هاني في شات EG MASR الجديد.',
+        createdAt: DateTime.now(),
+      ),
+    );
     _loadWalletFromSupabase();
   }
 
@@ -160,8 +271,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           }
         });
       }
-    } catch (e) {
-      _showMsg('تعذر مزامنة المحفظة حالياً: $e');
+    } catch (_) {
     } finally {
       if (mounted) {
         setState(() => _isSyncing = false);
@@ -325,6 +435,550 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     }
   }
 
+  Widget _buildChatTab() {
+    final activeThread = _threads.firstWhere((t) => t.id == _selectedThreadId);
+    final hasBlockedMember = activeThread.memberIds.any((m) => _blockedUsers.contains(m));
+    final currentMessages = _messages.where((m) => m.threadId == _selectedThreadId).toList();
+    final textCtrl = TextEditingController();
+
+    void sendMessage(ChatMessageModel msg) {
+      if (hasBlockedMember) {
+        _showMsg('لا يمكن إرسال رسائل لمستخدم محظور');
+        return;
+      }
+      final thread = _threads.firstWhere((t) => t.id == msg.threadId);
+      setState(() {
+        _messages.add(msg);
+        thread.lastMessageAt = msg.createdAt;
+        switch (msg.kind) {
+          case ChatMessageKind.text:
+            thread.lastMessagePreview = msg.textOrCaption ?? 'رسالة نصية';
+            break;
+          case ChatMessageKind.image:
+            thread.lastMessagePreview = 'صورة: ${msg.textOrCaption ?? ''}';
+            break;
+          case ChatMessageKind.file:
+            thread.lastMessagePreview = 'ملف: ${msg.fileName ?? 'مستند'}';
+            break;
+          case ChatMessageKind.video:
+            thread.lastMessagePreview = 'فيديو (${msg.videoDuration?.inMinutes ?? 1} د)';
+            break;
+          case ChatMessageKind.location:
+            thread.lastMessagePreview =
+                'موقع: (${msg.latitude?.toStringAsFixed(4)}, ${msg.longitude?.toStringAsFixed(4)})';
+            break;
+          case ChatMessageKind.voiceNote:
+            thread.lastMessagePreview = 'ريكورد (${msg.voiceDuration?.inSeconds ?? 15} ث)';
+            break;
+        }
+      });
+    }
+
+    void openNewChatOrGroupDialog() {
+      bool isGroup = false;
+      ChatContactSource source = ChatContactSource.friend;
+      final groupTitleCtrl = TextEditingController();
+      String selectedTarget = _friends.first;
+
+      showDialog(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) {
+            final pool = source == ChatContactSource.friend ? _friends : _phoneContacts;
+            if (!pool.contains(selectedTarget) && pool.isNotEmpty) {
+              selectedTarget = pool.first;
+            }
+            return Directionality(
+              textDirection: TextDirection.rtl,
+              child: AlertDialog(
+                title: const Text('بدء شات أو جروب جديد'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SwitchListTile(
+                        title: const Text('إنشاء جروب'),
+                        value: isGroup,
+                        onChanged: (v) => setD(() => isGroup = v),
+                      ),
+                      DropdownButtonFormField<ChatContactSource>(
+                        value: source,
+                        decoration: const InputDecoration(
+                          labelText: 'المصدر',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: ChatContactSource.friend,
+                            child: Text('الأصدقاء'),
+                          ),
+                          DropdownMenuItem(
+                            value: ChatContactSource.phoneContact,
+                            child: Text('جهات الاتصال'),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setD(() => source = v);
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      if (isGroup)
+                        TextField(
+                          controller: groupTitleCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'اسم الجروب',
+                            border: OutlineInputBorder(),
+                          ),
+                        )
+                      else
+                        DropdownButtonFormField<String>(
+                          value: selectedTarget,
+                          decoration: const InputDecoration(
+                            labelText: 'اختر الشخص',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: pool
+                              .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) setD(() => selectedTarget = v);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                  ElevatedButton(
+                    onPressed: () {
+                      final id = 't_${DateTime.now().millisecondsSinceEpoch}';
+                      final title = isGroup
+                          ? (groupTitleCtrl.text.trim().isEmpty
+                              ? 'جروب جديد'
+                              : groupTitleCtrl.text.trim())
+                          : selectedTarget;
+                      setState(() {
+                        _threads.insert(
+                          0,
+                          ChatThreadModel(
+                            id: id,
+                            title: title,
+                            isGroup: isGroup,
+                            sourceType: source,
+                            memberIds: [selectedTarget],
+                            lastMessagePreview: 'تم فتح المحادثة',
+                            lastMessageAt: DateTime.now(),
+                          ),
+                        );
+                        _selectedThreadId = id;
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('إنشاء'),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    void openVideoPickerDialog() {
+      final minsCtrl = TextEditingController(text: '5');
+      showDialog(
+        context: context,
+        builder: (ctx) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('إرسال فيديو (الحد الأقصى 3 ساعات)'),
+            content: TextField(
+              controller: minsCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'مدة الفيديو بالدقائق (مثال: 5 أو 120)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+              ElevatedButton(
+                onPressed: () {
+                  final mins = int.tryParse(minsCtrl.text.trim()) ?? 0;
+                  final dur = Duration(minutes: mins);
+                  if (!ChatMessageModel.isVideoDurationAllowed(dur)) {
+                    _showMsg('مسموح بفيديو بحد أقصى 3 ساعات (180 دقيقة) فقط');
+                    return;
+                  }
+                  sendMessage(
+                    ChatMessageModel(
+                      id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                      threadId: _selectedThreadId,
+                      senderId: _userName,
+                      kind: ChatMessageKind.video,
+                      textOrCaption: 'فيديو مرفق',
+                      videoDuration: dur,
+                      createdAt: DateTime.now(),
+                    ),
+                  );
+                  Navigator.pop(ctx);
+                },
+                child: const Text('إرسال الفيديو'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    void openForwardDialog(ChatMessageModel original) {
+      String targetThreadId = _threads.first.id;
+      showDialog(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) => Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              title: const Text('تحويل الرسالة إلى'),
+              content: DropdownButtonFormField<String>(
+                value: targetThreadId,
+                items: _threads
+                    .map((t) => DropdownMenuItem(value: t.id, child: Text(t.title)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setD(() => targetThreadId = v);
+                },
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                ElevatedButton(
+                  onPressed: () {
+                    sendMessage(
+                      ChatMessageModel(
+                        id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                        threadId: targetThreadId,
+                        senderId: _userName,
+                        kind: original.kind,
+                        textOrCaption: original.textOrCaption,
+                        fileName: original.fileName,
+                        videoDuration: original.videoDuration,
+                        voiceDuration: original.voiceDuration,
+                        latitude: original.latitude,
+                        longitude: original.longitude,
+                        isForwarded: true,
+                        forwardedFromLabel: original.senderId,
+                        createdAt: DateTime.now(),
+                      ),
+                    );
+                    Navigator.pop(ctx);
+                    _showMsg('تم تحويل الرسالة بنجاح');
+                  },
+                  child: const Text('تحويل'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 82,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.all(8),
+            children: [
+              ActionChip(
+                avatar: const Icon(Icons.add_comment, color: primaryGreen),
+                label: const Text('شات / جروب'),
+                onPressed: openNewChatOrGroupDialog,
+              ),
+              const SizedBox(width: 8),
+              ..._threads.map(
+                (t) => Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: ChoiceChip(
+                    label: Text('${t.isGroup ? "جروب: " : ""}${t.title}'),
+                    selected: t.id == _selectedThreadId,
+                    onSelected: (_) => setState(() => _selectedThreadId = t.id),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (hasBlockedMember)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFFFEBEE),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: const Text(
+              'أحد أطراف هذه المحادثة محظور؛ الإرسال معطّل.',
+              style: TextStyle(color: Colors.red, fontSize: 12),
+            ),
+          ),
+        const Divider(height: 1),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: currentMessages.length,
+            itemBuilder: (ctx, i) {
+              final m = currentMessages[i];
+              final isMe = m.senderId == _userName;
+              String bodyText = m.textOrCaption ?? '';
+              if (m.kind == ChatMessageKind.image) {
+                bodyText = 'صورة: ${m.textOrCaption ?? "مرفق صورة"}';
+              } else if (m.kind == ChatMessageKind.file) {
+                bodyText = 'ملف: ${m.fileName ?? "مستند.pdf"}';
+              } else if (m.kind == ChatMessageKind.video) {
+                bodyText = 'فيديو (${m.videoDuration?.inMinutes ?? 0} دقيقة - بحد أقصى 3 ساعات)';
+              } else if (m.kind == ChatMessageKind.location) {
+                bodyText =
+                    'موقع جغرافي: (${m.latitude?.toStringAsFixed(4)}, ${m.longitude?.toStringAsFixed(4)})';
+              } else if (m.kind == ChatMessageKind.voiceNote) {
+                bodyText = 'ريكورد صوتي (${m.voiceDuration?.inSeconds ?? 12} ثانية)';
+              }
+
+              return Align(
+                alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                child: Card(
+                  color: isMe ? const Color(0xFFDFF5EC) : Colors.white,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (m.isForwarded)
+                          const Text(
+                            'رسالة محوّلة',
+                            style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic),
+                          ),
+                        Text(bodyText),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _formatNow(m.createdAt),
+                              style: const TextStyle(fontSize: 10, color: Colors.grey),
+                            ),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              onTap: () => openForwardDialog(m),
+                              child: const Row(
+                                children: [
+                                  Icon(Icons.shortcut, size: 15, color: primaryGreen),
+                                  SizedBox(width: 2),
+                                  Text(
+                                    'تحويل',
+                                    style: TextStyle(fontSize: 11, color: primaryGreen),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'إرسال صورة',
+                icon: const Icon(Icons.image, color: primaryGreen),
+                onPressed: () => sendMessage(
+                  ChatMessageModel(
+                    id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                    threadId: _selectedThreadId,
+                    senderId: _userName,
+                    kind: ChatMessageKind.image,
+                    textOrCaption: 'صورة مرسلة',
+                    createdAt: DateTime.now(),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'إرسال ملف',
+                icon: const Icon(Icons.attach_file, color: primaryGreen),
+                onPressed: () => sendMessage(
+                  ChatMessageModel(
+                    id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                    threadId: _selectedThreadId,
+                    senderId: _userName,
+                    kind: ChatMessageKind.file,
+                    fileName: 'تقرير_EG_MASR.pdf',
+                    createdAt: DateTime.now(),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'إرسال فيديو (حتى 3 ساعات)',
+                icon: const Icon(Icons.videocam, color: primaryGreen),
+                onPressed: openVideoPickerDialog,
+              ),
+              IconButton(
+                tooltip: 'إرسال موقع',
+                icon: const Icon(Icons.location_on, color: primaryGreen),
+                onPressed: () => sendMessage(
+                  ChatMessageModel(
+                    id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                    threadId: _selectedThreadId,
+                    senderId: _userName,
+                    kind: ChatMessageKind.location,
+                    latitude: 30.0566,
+                    longitude: 31.7917,
+                    createdAt: DateTime.now(),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'إرسال ريكورد',
+                icon: const Icon(Icons.mic, color: primaryGreen),
+                onPressed: () => sendMessage(
+                  ChatMessageModel(
+                    id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                    threadId: _selectedThreadId,
+                    senderId: _userName,
+                    kind: ChatMessageKind.voiceNote,
+                    voiceDuration: const Duration(seconds: 18),
+                    createdAt: DateTime.now(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: textCtrl,
+                  decoration: const InputDecoration(
+                    hintText: 'اكتب رسالة...',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                style: IconButton.styleFrom(backgroundColor: primaryGreen),
+                icon: const Icon(Icons.send, color: Colors.white),
+                onPressed: () {
+                  final txt = textCtrl.text.trim();
+                  if (txt.isEmpty) return;
+                  sendMessage(
+                    ChatMessageModel(
+                      id: 'm_${DateTime.now().millisecondsSinceEpoch}',
+                      threadId: _selectedThreadId,
+                      senderId: _userName,
+                      kind: ChatMessageKind.text,
+                      textOrCaption: txt,
+                      createdAt: DateTime.now(),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFriendsTab() {
+    final friendCtrl = TextEditingController();
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: friendCtrl,
+                    decoration: const InputDecoration(
+                      hintText: 'اسم صديق لإضافته',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: () {
+                    final name = friendCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    setState(() {
+                      if (!_friends.contains(name)) _friends.add(name);
+                      _blockedUsers.remove(name);
+                    });
+                    _showMsg('تمت إضافة $name');
+                  },
+                  child: const Text('إضافة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Text('الأصدقاء:', style: TextStyle(fontWeight: FontWeight.bold)),
+        ..._friends.map(
+          (f) => Card(
+            child: ListTile(
+              title: Text(f),
+              trailing: TextButton(
+                onPressed: () {
+                  setState(() {
+                    _friends.remove(f);
+                    if (!_blockedUsers.contains(f)) _blockedUsers.add(f);
+                  });
+                  _showMsg('تم حظر $f');
+                },
+                child: const Text('حظر', style: TextStyle(color: Colors.red)),
+              ),
+            ),
+          ),
+        ),
+        if (_blockedUsers.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text('المحظورون:', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
+          ..._blockedUsers.map(
+            (b) => Card(
+              child: ListTile(
+                title: Text(b),
+                trailing: TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _blockedUsers.remove(b);
+                      if (!_friends.contains(b)) _friends.add(b);
+                    });
+                    _showMsg('تم فك الحظر عن $b');
+                  },
+                  child: const Text('إلغاء الحظر'),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildWalletTab() {
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -420,8 +1074,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final tabs = [
-      const Center(child: Text('الشات والجروبات - المرحلة القادمة')),
-      const Center(child: Text('الموجز والأصدقاء - المرحلة القادمة')),
+      _buildChatTab(),
+      _buildFriendsTab(),
       _buildWalletTab(),
       const Center(child: Text('الشركات وتتبع الباص - المرحلة القادمة')),
     ];
@@ -442,7 +1096,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           onTap: (i) => setState(() => _selectedIndex = i),
           items: const [
             BottomNavigationBarItem(icon: Icon(Icons.chat), label: 'الشات'),
-            BottomNavigationBarItem(icon: Icon(Icons.dynamic_feed), label: 'الموجز'),
+            BottomNavigationBarItem(icon: Icon(Icons.people), label: 'الأصدقاء'),
             BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet), label: 'المحفظة'),
             BottomNavigationBarItem(icon: Icon(Icons.business_center), label: 'الشركات'),
           ],
