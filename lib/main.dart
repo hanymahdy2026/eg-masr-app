@@ -229,4 +229,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     super.dispose();
   }
 
-  String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).
+String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).toString();
