@@ -93,8 +93,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final TextEditingController _postMediaCtrl = TextEditingController();
   String _postType = 'text';
   final List<dynamic> _posts = [];
-  final List<String> _likedIds = [];
-  final List<String> _savedIds = [];
+  final Set<String> _likedIds = <String>{};
+  final Set<String> _savedIds = <String>{};
   final List<String> _notifications = [];
 
   final TextEditingController _friendNameCtrl = TextEditingController();
@@ -173,8 +173,31 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _initSession() async {
     await _loadLocalPreferences();
-    await _syncAll();
-    _subscribeRealtimeMessages();
+    await _syncTabData(0);
+  }
+
+  Future<void> _syncTabData(int tabIndex) async {
+    if (_isBusy) return;
+    setState(() => _isBusy = true);
+    try {
+      if (tabIndex == 0) {
+        await Future.wait([
+          _loadPosts(),
+          _loadRelations(),
+          _loadReports(),
+        ]);
+      } else if (tabIndex == 1) {
+        await _loadRooms();
+      } else {
+        await Future.wait([
+          _loadWallet(),
+          _loadRides(),
+          _loadBookings(),
+        ]);
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
   }
 
   @override
@@ -298,40 +321,34 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     } catch (_) {}
   }
 
-  void _subscribeRealtimeMessages() {
+  void _subscribeRoomMessages(String roomId) {
     try {
+      _messagesChannel?.unsubscribe();
       _messagesChannel = Supabase.instance.client
-          .channel('public:chat_messages_live')
+          .channel('public:chat_room_$roomId')
           .onPostgresChanges(
             event: PostgresChangeEvent.insert,
             schema: 'public',
             table: 'chat_messages',
-            callback: (_) {
-              if (_activeRoomId != null && mounted) {
-                _loadMessages(_activeRoomId!);
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'room_id',
+              value: roomId,
+            ),
+            callback: (payload) {
+              if (!mounted) return;
+              final newRow = payload.newRecord;
+              final sender = newRow['sender_phone']?.toString() ?? '';
+              if (_isBlocked(sender)) return;
+              final newId = newRow['id']?.toString();
+              final exists = newId != null && _messages.any((m) => m['id']?.toString() == newId);
+              if (!exists) {
+                setState(() => _messages.add(newRow));
               }
             },
           )
           .subscribe();
     } catch (_) {}
-  }
-
-  Future<void> _syncAll() async {
-    if (_isBusy) return;
-    setState(() => _isBusy = true);
-    try {
-      await Future.wait([
-        _loadWallet(),
-        _loadPosts(),
-        _loadRelations(),
-        _loadReports(),
-        _loadRooms(),
-        _loadRides(),
-        _loadBookings(),
-      ]);
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
   }
 
   Future<void> _loadWallet() async {
@@ -359,7 +376,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             .from('wallet_transactions')
             .select()
             .eq('wallet_id', wId)
-            .order('created_at', ascending: false);
+            .order('created_at', ascending: false)
+            .limit(20);
         txs = _asList(rawTx);
       }
       if (!mounted) return;
@@ -403,9 +421,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       _regPinCtrl.clear();
     });
     await _saveLocalPreferences();
-    await _loadWallet();
-    await _loadRelations();
-    await _loadBookings();
+    await Future.wait([_loadWallet(), _loadRelations(), _loadBookings()]);
     _snack('${_t("تم تفعيل الحساب", "Account active")}: $_userName');
   }
 
@@ -424,17 +440,17 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       if (dLim != null && dLim > 0) _dailyLimit = dLim;
       if (mLim != null && mLim > 0) _monthlyLimit = mLim;
     });
-    await _saveLocalPreferences();
-    try {
-      if (_walletId != null) {
-        await Supabase.instance.client.from('wallets').update({
+    _snack(_t('تم حفظ الإعدادات والأمان والخصوصية', 'Settings, security & privacy saved'));
+    unawaited(_saveLocalPreferences());
+    if (_walletId != null) {
+      unawaited(
+        Supabase.instance.client.from('wallets').update({
           'bank_account_no': _bankAccount,
           'unique_qr_code': _uniqueQrCode,
           'pin_hash': _pinHash,
-        }).eq('id', _walletId!);
-      }
-    } catch (_) {}
-    _snack(_t('تم حفظ الإعدادات والأمان والخصوصية', 'Settings, security & privacy saved'));
+        }).eq('id', _walletId!),
+      );
+    }
   }
 
   Future<bool> _confirmTransferPin(double amount) async {
@@ -564,7 +580,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _loadPosts() async {
     try {
-      final rows = await Supabase.instance.client.from('posts').select().order('created_at', ascending: false);
+      final rows = await Supabase.instance.client
+          .from('posts')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(30);
       if (!mounted) return;
       setState(() {
         _posts
@@ -633,7 +653,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .from('friendships')
           .select()
           .eq('owner_phone', _userPhone)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .limit(50);
       if (!mounted) return;
       setState(() {
         _relations
@@ -754,7 +775,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _loadReports() async {
     try {
-      final rows = await Supabase.instance.client.from('admin_reports').select().order('created_at', ascending: false);
+      final rows = await Supabase.instance.client
+          .from('admin_reports')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(30);
       if (!mounted) return;
       setState(() {
         _adminReports
@@ -766,7 +791,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _loadRooms() async {
     try {
-      final rows = await Supabase.instance.client.from('chat_rooms').select().order('created_at', ascending: false);
+      final rows = await Supabase.instance.client
+          .from('chat_rooms')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(25);
       if (!mounted) return;
       final list = _asList(rows);
       final chosen = _activeRoomId ?? (list.isNotEmpty ? list.first['id']?.toString() : null);
@@ -776,7 +805,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           ..addAll(list);
         _activeRoomId = chosen;
       });
-      if (chosen != null) await _loadMessages(chosen);
+      if (chosen != null) {
+        _subscribeRoomMessages(chosen);
+        await _loadMessages(chosen);
+      }
     } catch (_) {}
   }
 
@@ -809,7 +841,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _roomTitleCtrl.clear();
         _roomMembersCtrl.clear();
       });
-      if (id != null) await _loadMessages(id);
+      if (id != null) {
+        _subscribeRoomMessages(id);
+        await _loadMessages(id);
+      }
     } catch (e) {
       _snack('$e');
     }
@@ -821,10 +856,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .from('chat_messages')
           .select()
           .eq('room_id', roomId)
-          .order('created_at', ascending: true);
+          .order('created_at', ascending: false)
+          .limit(50);
       if (!mounted) return;
       final filtered = <dynamic>[];
-      for (final m in _asList(rows)) {
+      for (final m in _asList(rows).reversed) {
         final sender = m['sender_phone']?.toString() ?? '';
         if (!_isBlocked(sender)) filtered.add(m);
       }
@@ -838,13 +874,29 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _sendChatMessage() async {
     final text = _chatMsgCtrl.text.trim();
-    if (_activeRoomId == null || text.isEmpty || _isBusy) return;
-    setState(() => _isBusy = true);
+    final roomId = _activeRoomId;
+    if (roomId == null || text.isEmpty) return;
+
+    final tempMsg = {
+      'id': 'local_${DateTime.now().microsecondsSinceEpoch}',
+      'room_id': roomId,
+      'sender_phone': _userPhone,
+      'sender_name': _userName,
+      'body': text,
+    };
+    _chatMsgCtrl.clear();
+    setState(() {
+      _messages.add(tempMsg);
+      if (_notifyChats) {
+        _notifications.insert(0, '${_t("رسالة مرسلة", "Sent message")}: $text');
+      }
+    });
+
     try {
       final row = await Supabase.instance.client
           .from('chat_messages')
           .insert({
-            'room_id': _activeRoomId,
+            'room_id': roomId,
             'sender_phone': _userPhone,
             'sender_name': _userName,
             'body': text,
@@ -853,16 +905,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .single();
       if (!mounted) return;
       setState(() {
-        _messages.add(row);
-        _chatMsgCtrl.clear();
-        if (_notifyChats) {
-          _notifications.insert(0, '${_t("رسالة مرسلة", "Sent message")}: $text');
-        }
+        final idx = _messages.indexWhere((m) => m['id'] == tempMsg['id']);
+        if (idx != -1) _messages[idx] = row;
       });
     } catch (e) {
       _snack('$e');
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
     }
   }
 
@@ -879,7 +926,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _loadRides() async {
     try {
-      final rows = await Supabase.instance.client.from('rides').select().order('created_at', ascending: false);
+      final rows = await Supabase.instance.client
+          .from('rides')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(20);
       if (!mounted) return;
       setState(() {
         _rides
@@ -947,684 +998,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       final rows = await Supabase.instance.client
           .from('bookings')
           .select()
-          .eq('user_phone', _userPhone)
-          .order('created_at', ascending: false);
-      if (!mounted) return;
-      setState(() {
-        _bookings
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _bookPlace(dynamic v) async {
-    final name = _t(v['name_ar'].toString(), v['name_en'].toString());
-    final dateStr = _bookingDateCtrl.text.trim().isEmpty ? '2026-12-22' : _bookingDateCtrl.text.trim();
-    final guests = (int.tryParse(_bookingGuestsCtrl.text.trim()) ?? 2).clamp(1, 50);
-    final extraNote = _bookingNotesCtrl.text.trim();
-    final price = double.tryParse(v['price'].toString()) ?? 250.0;
-
-    try {
-      final row = await Supabase.instance.client
-          .from('bookings')
-          .insert({
-            'user_phone': _userPhone,
-            'category': v['category'],
-            'venue_name': name,
-            'booking_date': dateStr,
-            'guests_count': guests,
-            'notes': extraNote.isEmpty ? '$price ${_t("ج.م", "EGP")}' : '$price ${_t("ج.م", "EGP")} • $extraNote',
-            'status': 'confirmed',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _bookings.insert(0, row);
-        _bookingNotesCtrl.clear();
-        _notifications.insert(0, '${_t("تأكيد حجز", "Booking confirmed")}: $name ($dateStr)');
-      });
-      _snack('${_t("تم حجز", "Booked")}: $name');
-    } catch (e) {
-      _snack('$e');
-    }
-  }
-
-  Future<void> _updateBookingStatus(String bookingId, String newStatus) async {
-    try {
-      await Supabase.instance.client.from('bookings').update({'status': newStatus}).eq('id', bookingId);
-      await _loadBookings();
-      _snack('${_t("حالة الحجز", "Booking status")}: $newStatus');
-    } catch (e) {
-      _snack('$e');
-    }
-  }
-
-  Widget _buildFeedTab() {
-    final posts = <dynamic>[];
-    for (final p in _posts) {
-      final authorPhone = p['author_phone']?.toString() ?? '';
-      if (_isBlocked(authorPhone)) continue;
-      if (_postVisibility == 'friends' && authorPhone != _userPhone && !_isFriend(authorPhone)) continue;
-      if (_feedSection == 'videos' && p['media_type']?.toString() != 'video') continue;
-      posts.add(p);
-    }
-
-    return ListView(
-      padding: const EdgeInsets.all(10),
-      children: [
-        Card(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              children: [
-                ChoiceChip(
-                  label: Text(_t('الموجز', 'Feed')),
-                  selected: _feedSection == 'feed',
-                  onSelected: (_) => setState(() => _feedSection = 'feed'),
-                ),
-                const SizedBox(width: 6),
-                ChoiceChip(
-                  label: Text(_t('الفيديوهات', 'Videos')),
-                  selected: _feedSection == 'videos',
-                  onSelected: (_) => setState(() => _feedSection = 'videos'),
-                ),
-                const SizedBox(width: 6),
-                ChoiceChip(
-                  label: Text('${_t("الأصدقاء والحظر", "Friends & Block")} (${_relations.length})'),
-                  selected: _feedSection == 'friends',
-                  onSelected: (_) => setState(() => _feedSection = 'friends'),
-                ),
-                const SizedBox(width: 6),
-                ChoiceChip(
-                  label: Text('${_t("الإشعارات", "Alerts")} (${_notifications.length})'),
-                  selected: _feedSection == 'alerts',
-                  onSelected: (_) => setState(() => _feedSection = 'alerts'),
-                ),
-                const SizedBox(width: 6),
-                ChoiceChip(
-                  label: Text(_t('الحساب والإعدادات', 'Account & Settings')),
-                  selected: _feedSection == 'profile',
-                  onSelected: (_) => setState(() => _feedSection = 'profile'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_feedSection == 'friends') ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(_t('إضافة صديق / حظر / إبلاغ للمتحكم', 'Add Friend / Block / Report'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _friendNameCtrl,
-                    decoration: InputDecoration(labelText: _t('الاسم', 'Name'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _friendPhoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: InputDecoration(labelText: _t('رقم الهاتف', 'Phone'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
-                          onPressed: () => _setRelation(_friendNameCtrl.text, _friendPhoneCtrl.text, 'friend'),
-                          child: Text(_t('إضافة صديق', 'Add Friend')),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () => _setRelation(_friendNameCtrl.text, _friendPhoneCtrl.text, 'blocked'),
-                          child: Text(_t('حظر', 'Block')),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 16),
-                  ..._relations.map((r) {
-                    final phoneStr = r['target_phone']?.toString() ?? '';
-                    final isBlk = r['relation_status']?.toString() == 'blocked';
-                    return ListTile(
-                      dense: true,
-                      title: Text('${r['target_name']} • $phoneStr'),
-                      subtitle: Text('${r['relation_status']}'),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isBlk)
-                            TextButton(
-                              onPressed: () => _unblockRelation(phoneStr),
-                              child: Text(_t('فك الحظر', 'Unblock')),
-                            ),
-                          TextButton(
-                            onPressed: () => _reportToController('${r['target_name']} ($phoneStr)'),
-                            child: Text(_t('إبلاغ', 'Report'), style: const TextStyle(color: Colors.red)),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ),
-          ),
-          if (_adminReports.isNotEmpty)
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_t('بلاغات المتحكم بالتطبيق', 'Controller Reports'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
-                    ..._adminReports.map(
-                      (rep) => ListTile(
-                        dense: true,
-                        title: Text('${rep['reported_target']}'),
-                        subtitle: Text('${rep['reason']} • ${rep['reporter_phone']}'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ] else if (_feedSection == 'alerts') ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_t('الإشعارات', 'Notifications'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 6),
-                  ..._notifications.map((n) => Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('• $n'))),
-                ],
-              ),
-            ),
-          ),
-        ] else if (_feedSection == 'profile') ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(_t('الملف الشخصي والأمان والخصوصية', 'Profile, Security & Privacy'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 6),
-                  Text('${_t("الاسم", "Name")}: $_userName • ${_t("الهاتف", "Phone")}: $_userPhone'),
-                  SelectableText('${_t("الباركود الفريد", "Unique Code")}: $_uniqueQrCode', style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
-                  SelectableText('${_t("الحساب البنكي", "Bank Account")}: $_bankAccount'),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _bioCtrl,
-                    decoration: InputDecoration(labelText: _t('النبذة التعريفية', 'Bio'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _regBankCtrl,
-                    decoration: InputDecoration(labelText: _t('رقم الحساب البنكي', 'Bank account'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _regPinCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: _t('رمز PIN جديد (4 أرقام أو أكثر)', 'New PIN (4+ digits)'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _dailyLimCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(labelText: _t('الحد اليومي', 'Daily limit'), border: const OutlineInputBorder(), isDense: true),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _monthlyLimCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: InputDecoration(labelText: _t('الحد الشهري', 'Monthly limit'), border: const OutlineInputBorder(), isDense: true),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    value: _postVisibility,
-                    decoration: InputDecoration(labelText: _t('من يرى منشوراتي', 'Post visibility'), border: const OutlineInputBorder(), isDense: true),
-                    items: [
-                      DropdownMenuItem(value: 'all', child: Text(_t('الجميع', 'Everyone'))),
-                      DropdownMenuItem(value: 'friends', child: Text(_t('الأصدقاء فقط', 'Friends only'))),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _postVisibility = v);
-                    },
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(_t('السماح بالرسائل من غير الأصدقاء', 'Allow messages from non-friends')),
-                    value: _allowNonFriendMessages,
-                    onChanged: (v) => setState(() => _allowNonFriendMessages = v),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(_t('تنبيهات التحويلات المالية', 'Transfer notifications')),
-                    value: _notifyTransfers,
-                    onChanged: (v) => setState(() => _notifyTransfers = v),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(_t('تنبيهات المحادثات', 'Chat notifications')),
-                    value: _notifyChats,
-                    onChanged: (v) => setState(() => _notifyChats = v),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(_t('تنبيهات المشاوير', 'Ride notifications')),
-                    value: _notifyTrips,
-                    onChanged: (v) => setState(() => _notifyTrips = v),
-                  ),
-                  const SizedBox(height: 6),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                    onPressed: _saveProfileAndSettings,
-                    child: Text(_t('حفظ الإعدادات محلياً وربطها', 'Save Settings')),
-                  ),
-                  const Divider(height: 20),
-                  Text(_t('إنشاء حساب أو التبديل لحساب آخر', 'Create or Switch Account'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _regNameCtrl,
-                    decoration: InputDecoration(labelText: _t('الاسم الكامل', 'Full Name'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _regPhoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: InputDecoration(labelText: _t('رقم الهاتف', 'Phone Number'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButtonFormField<String>(
-                    value: _accountRole,
-                    decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                    items: [
-                      DropdownMenuItem(value: 'member', child: Text(_t('مستخدم', 'Member'))),
-                      DropdownMenuItem(value: 'captain', child: Text(_t('كابتن / سائق', 'Captain'))),
-                      DropdownMenuItem(value: 'org', child: Text(_t('جهة / باص', 'Organization'))),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setState(() => _accountRole = v);
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: _createOrSwitchAccount,
-                    child: Text(_t('تفعيل الحساب وتوليد باركود فريد', 'Activate Account & Unique Code')),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ] else ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const CircleAvatar(backgroundColor: _fbBlue, child: Icon(Icons.person, color: Colors.white)),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _postCtrl,
-                          decoration: InputDecoration(
-                            hintText: _t('بماذا تفكر يا هاني؟', "What's on your mind?"),
-                            filled: true,
-                            fillColor: const Color(0xFFF0F2F5),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          value: _postType,
-                          decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                          items: [
-                            DropdownMenuItem(value: 'text', child: Text(_t('نص', 'Text'))),
-                            DropdownMenuItem(value: 'image', child: Text(_t('صورة', 'Photo'))),
-                            DropdownMenuItem(value: 'video', child: Text(_t('فيديو', 'Video'))),
-                          ],
-                          onChanged: (v) {
-                            if (v != null) setState(() => _postType = v);
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: _postMediaCtrl,
-                          decoration: InputDecoration(
-                            hintText: _t('رابط فيديو أو صورة (اختياري)', 'Media URL (optional)'),
-                            border: const OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
-                    onPressed: _publishPost,
-                    child: Text(_t('نشر', 'Post')),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          ...posts.map((p) {
-            final id = p['id']?.toString() ?? p.hashCode.toString();
-            final authorName = p['author_name']?.toString() ?? _userName;
-            final authorPhone = p['author_phone']?.toString() ?? _userPhone;
-            final liked = _likedIds.contains(id);
-            final saved = _savedIds.contains(id);
-            final mediaUrl = p['media_url']?.toString();
-            final mediaType = p['media_type']?.toString() ?? 'text';
-            final hasValidUrl = _isValidHttpUrl(mediaUrl);
-
-            return Card(
-              margin: const EdgeInsets.only(bottom: 10),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const CircleAvatar(radius: 18, backgroundColor: _fbBlue, child: Icon(Icons.person, color: Colors.white, size: 18)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(authorName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                              Text('$authorPhone • $mediaType', style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                            ],
-                          ),
-                        ),
-                        PopupMenuButton<String>(
-                          onSelected: (act) {
-                            if (act == 'friend') _setRelation(authorName, authorPhone, 'friend');
-                            if (act == 'block') _setRelation(authorName, authorPhone, 'blocked');
-                            if (act == 'report') _reportToController('$authorName ($authorPhone)');
-                          },
-                          itemBuilder: (_) => [
-                            PopupMenuItem(value: 'friend', child: Text(_t('إضافة صديق', 'Add Friend'))),
-                            PopupMenuItem(value: 'block', child: Text(_t('حظر', 'Block'))),
-                            PopupMenuItem(value: 'report', child: Text(_t('إبلاغ للمتحكم', 'Report to Admin'))),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(p['content']?.toString() ?? ''),
-                    if (mediaUrl != null && mediaUrl.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      if (mediaType == 'image' && hasValidUrl)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Image.network(mediaUrl, height: 190, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Text(mediaUrl)),
-                        )
-                      else
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(color: const Color(0xFFF0F2F5), borderRadius: BorderRadius.circular(10)),
-                          child: SelectableText(mediaUrl, style: const TextStyle(fontSize: 12)),
-                        ),
-                    ],
-                    const Divider(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        TextButton.icon(
-                          onPressed: () {
-                            setState(() {
-                              if (liked) {
-                                _likedIds.remove(id);
-                              } else {
-                                _likedIds.add(id);
-                              }
-                            });
-                          },
-                          icon: Icon(liked ? Icons.thumb_up : Icons.thumb_up_alt_outlined, color: liked ? _fbBlue : Colors.grey),
-                          label: Text(_t('إعجاب', 'Like')),
-                        ),
-                        TextButton.icon(
-                          onPressed: () {
-                            setState(() {
-                              if (saved) {
-                                _savedIds.remove(id);
-                              } else {
-                                _savedIds.add(id);
-                              }
-                            });
-                          },
-                          icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border, color: saved ? _fbBlue : Colors.grey),
-                          label: Text(_t('حفظ', 'Save')),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => _reportToController('$authorName - ${p["content"]}'),
-                          icon: const Icon(Icons.flag_outlined, color: Colors.red),
-                          label: Text(_t('إبلاغ', 'Report'), style: const TextStyle(color: Colors.red)),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildChatTab() {
-    return Column(
-      children: [
-        Card(
-          margin: const EdgeInsets.all(10),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('محادثات فورية (شخصي / جروب)', 'Instant Chat (Direct / Group)'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        value: _roomType,
-                        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                        items: [
-                          DropdownMenuItem(value: 'direct', child: Text(_t('شخصي', 'Direct'))),
-                          DropdownMenuItem(value: 'group', child: Text(_t('جروب', 'Group'))),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _roomType = v);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: _roomTitleCtrl,
-                        decoration: InputDecoration(labelText: _t('اسم الشات أو الجروب', 'Chat or group name'), border: const OutlineInputBorder(), isDense: true),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _roomMembersCtrl,
-                        decoration: InputDecoration(labelText: _t('أرقام الأعضاء (اختياري)', 'Member phones (optional)'), border: const OutlineInputBorder(), isDense: true),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                      onPressed: _createRoom,
-                      child: Text(_t('إنشاء', 'Create')),
-                    ),
-                  ],
-                ),
-                if (_rooms.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: _rooms.map((rm) {
-                        final id = rm['id']?.toString();
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text('${rm['title']} (${rm['room_type']})'),
-                            selected: id == _activeRoomId,
-                            onSelected: (_) {
-                              if (id != null) {
-                                setState(() => _activeRoomId = id);
-                                _loadMessages(id);
-                              }
-                            },
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: _messages.length,
-            itemBuilder: (_, i) {
-              final m = _messages[i];
-              final mine = m['sender_phone']?.toString() == _userPhone;
-              return Align(
-                alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  margin: const EdgeInsets.symmetric(vertical: 4),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(color: mine ? _green : Colors.white, borderRadius: BorderRadius.circular(12)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(m['sender_name']?.toString() ?? '', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: mine ? Colors.white70 : Colors.grey)),
-                      Text(m['body']?.toString() ?? '', style: TextStyle(color: mine ? Colors.white : Colors.black87)),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _chatMsgCtrl,
-                  decoration: InputDecoration(
-                    hintText: _t('اكتب رسالتك...', 'Write a message...'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              CircleAvatar(
-                backgroundColor: _green,
-                child: IconButton(icon: const Icon(Icons.send, color: Colors.white, size: 18), onPressed: _sendChatMessage),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildServicesTab() {
-    final venues = <dynamic>[];
-    for (final v in _venues) {
-      if (_venueCatFilter == 'all' || v['category'] == _venueCatFilter) venues.add(v);
-    }
-
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Card(
-          color: _green,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(_t('المحفظة والباركود الفريد', 'Wallet & Unique QR Code'), style: const TextStyle(color: Colors.white70)),
-                Text('${_balance.toStringAsFixed(2)} ${_t("ج.م", "EGP")}', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-                SelectableText('${_t("الباركود الفريد", "Unique Code")}: $_uniqueQrCode', style: const TextStyle(color: Colors.white, fontSize: 12)),
-                SelectableText('${_t("الحساب البنكي", "Bank Account")}: $_bankAccount', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('تحويل أموال فوري (باركود / هاتف / حساب بنكي)', 'Instant Transfer (QR / Phone / Bank)'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: _transferMode,
-                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                  items: [
-                    DropdownMenuItem(value: 'qr', child: Text(_t('باركود الحساب / مسح فوري (اختياري)', 'Account QR / Scan (Optional)'))),
+          .eq('user
