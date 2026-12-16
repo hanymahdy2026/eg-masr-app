@@ -1714,4 +1714,152 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
                   onPressed: _executeTransfer,
-                  child: Text(_t('تحويل
+                  child: Text(_t('تحويل فوري', 'Transfer Now')),
+                ),
+                if (_transactions.isNotEmpty) ...[
+                  const Divider(height: 16),
+                  ..._transactions.take(4).map((tx) => Text('• ${tx['type']} | ${tx['amount']} ${_t("ج.م", "EGP")} | ${tx['note'] ?? ""}')),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_t('اطلب مشوار', 'Order a Ride'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _rideType,
+                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتسيكل (تسعير قريب من أوبر)', 'Motorcycle (Uber-style)'))),
+                    DropdownMenuItem(value: 'car', child: Text(_t('ملاكي (تسعير قريب من أوبر)', 'Car (Uber-style)'))),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text(_t('ربع نقل (بالاتفاق)', 'Quarter Truck (By Agreement)'))),
+                    DropdownMenuItem(value: 'jumbo', child: Text(_t('جامبو (بالاتفاق)', 'Jumbo Truck (By Agreement)'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _rideType = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _pickupCtrl,
+                  decoration: InputDecoration(labelText: _t('نقطة الانطلاق', 'Pickup'), border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _dropoffCtrl,
+                  decoration: InputDecoration(labelText: _t('الوجهة', 'Dropoff'), border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 8),
+                if (_rideType == 'motorcycle' || _rideType == 'car')
+                  TextField(
+                    controller: _kmCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(labelText: _t('المسافة (كم)', 'Distance (km)'), border: const OutlineInputBorder(), isDense: true),
+                  )
+                else
+                  TextField(
+                    controller: _agreedPriceCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(labelText: _t('السعر المتفق عليه (ج.م)', 'Agreed price (EGP)'), border: const OutlineInputBorder(), isDense: true),
+                  ),
+                const SizedBox(height: 8),
+                Text(_estimateTripPrice(), style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                  onPressed: _createRideOrder,
+                  child: Text(_t('تأكيد طلب المشوار', 'Confirm Ride')),
+                ),
+                if (_rides.isNotEmpty) ...[
+                  const Divider(height: 16),
+                  ..._rides.take(5).map((r) {
+                    final st = r['status']?.toString() ?? '';
+                    final isDone = st == 'completed' || st == 'cancelled';
+                    return ListTile(
+                      dense: true,
+                      title: Text('${r['ride_type']}: ${r['pickup_location']} -> ${r['dropoff_location']}'),
+                      subtitle: Text(st),
+                      trailing: isDone
+                          ? null
+                          : (st.startsWith('searching')
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'accepted'), child: Text(_t('قبول', 'Accept'))),
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'cancelled'), child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red))),
+                                  ],
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (st == 'accepted')
+                                      TextButton(onPressed: () => _changeRideStatus(r, 'in_progress'), child: Text(_t('بدء', 'Start'))),
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'completed'), child: Text(_t('إنهاء', 'Complete'))),
+                                  ],
+                                )),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_t('حجز الفنادق والمطاعم والكافيهات', 'Hotels, Restaurants & Cafes'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _venueCatFilter,
+                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    DropdownMenuItem(value: 'all', child: Text(_t('الكل', 'All'))),
+                    DropdownMenuItem(value: 'hotel', child: Text(_t('فنادق', 'Hotels'))),
+                    DropdownMenuItem(value: 'restaurant', child: Text(_t('مطاعم', 'Restaurants'))),
+                    DropdownMenuItem(value: 'cafe', child: Text(_t('كافيهات', 'Cafes'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _venueCatFilter = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _bookingDateCtrl,
+                        decoration: InputDecoration(labelText: _t('التاريخ', 'Date'), border: const OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _bookingGuestsCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(labelText: _t('العدد', 'Guests'), border: const OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _bookingNotesCtrl,
+                  decoration: InputDecoration(labelText: _t('ملاحظات الحجز (اختياري)', 'Booking notes (optional)'), border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 8),
+                ...venues.map(
+                  (v) => Card(
+                    color: const Color(0xFFF6
