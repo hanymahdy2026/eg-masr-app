@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const String kSupabaseUrl = 'https://bdbdimphbrsezftindck.supabase.co';
@@ -58,27 +60,36 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   int _tab = 0;
   String _feedSection = 'feed'; // feed / videos / friends / alerts / profile
 
-  // بيانات الحساب النشط والملف الشخصي
+  // بيانات الحساب والملف الشخصي والأمان
   String _userName = 'Hany Mahdy';
   String _userPhone = '01012055498';
   String _userBio = 'EG MASR Member';
-  String _accountRole = 'member'; // member / captain / org
+  String _accountRole = 'member';
   String _bankAccount = 'EG3800030000101205549801';
   late String _uniqueQrCode;
   String? _walletId;
   double _balance = 1500.00;
-  String _walletPin = '1234';
+  late String _pinHash;
   double _dailyLimit = 1000.0;
   double _monthlyLimit = 10000.0;
   double _spentToday = 0.0;
   double _spentMonth = 0.0;
 
-  // حقول إنشاء حساب / تبديل حساب / تعديل الملف الشخصي
+  // إعدادات الخصوصية والإشعارات المحفوظة محلياً
+  String _postVisibility = 'all'; // all / friends
+  bool _allowNonFriendMessages = true;
+  bool _notifyTransfers = true;
+  bool _notifyChats = true;
+  bool _notifyTrips = true;
+
+  // حقول الحساب والملف الشخصي
   final TextEditingController _regNameCtrl = TextEditingController();
   final TextEditingController _regPhoneCtrl = TextEditingController();
   final TextEditingController _regBankCtrl = TextEditingController();
   final TextEditingController _regPinCtrl = TextEditingController();
   final TextEditingController _bioCtrl = TextEditingController();
+  final TextEditingController _dailyLimCtrl = TextEditingController();
+  final TextEditingController _monthlyLimCtrl = TextEditingController();
 
   // الموجز والمنشورات
   final TextEditingController _postCtrl = TextEditingController();
@@ -156,10 +167,18 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   void initState() {
     super.initState();
     _uniqueQrCode = _generateQrCode(_userPhone);
+    _pinHash = _hashPin('1234');
     _bioCtrl.text = _userBio;
     _regBankCtrl.text = _bankAccount;
+    _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
+    _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
     _notifications.add(_t('مرحباً بك في EG MASR', 'Welcome to EG MASR'));
-    _syncAll();
+    _initSession();
+  }
+
+  Future<void> _initSession() async {
+    await _loadLocalPreferences();
+    await _syncAll();
     _subscribeRealtimeMessages();
   }
 
@@ -171,6 +190,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     _regBankCtrl.dispose();
     _regPinCtrl.dispose();
     _bioCtrl.dispose();
+    _dailyLimCtrl.dispose();
+    _monthlyLimCtrl.dispose();
     _postCtrl.dispose();
     _postMediaCtrl.dispose();
     _friendNameCtrl.dispose();
@@ -185,6 +206,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     _kmCtrl.dispose();
     _agreedPriceCtrl.dispose();
     super.dispose();
+  }
+
+  String _hashPin(String pin) {
+    return sha256.convert(utf8.encode(pin.trim())).toString();
   }
 
   String _generateQrCode(String phone) {
@@ -206,15 +231,78 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     );
   }
 
+  Future<void> _loadLocalPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedLang = prefs.getString('egm_lang');
+      final savedName = prefs.getString('egm_user_name');
+      final savedPhone = prefs.getString('egm_user_phone');
+      final savedBio = prefs.getString('egm_user_bio');
+      final savedBank = prefs.getString('egm_bank_account');
+      final savedPinHash = prefs.getString('egm_pin_hash');
+      final savedDaily = prefs.getDouble('egm_daily_limit');
+      final savedMonthly = prefs.getDouble('egm_monthly_limit');
+      final savedVis = prefs.getString('egm_post_visibility');
+      final savedNonFriendMsg = prefs.getBool('egm_allow_non_friend_msg');
+      final savedNotifTx = prefs.getBool('egm_notify_tx');
+      final savedNotifChat = prefs.getBool('egm_notify_chat');
+      final savedNotifTrip = prefs.getBool('egm_notify_trip');
+
+      if (!mounted) return;
+      setState(() {
+        if (savedLang == 'ar' || savedLang == 'en') _lang = savedLang!;
+        if (savedName != null && savedName.isNotEmpty) _userName = savedName;
+        if (savedPhone != null && savedPhone.isNotEmpty) {
+          _userPhone = savedPhone;
+          _uniqueQrCode = _generateQrCode(_userPhone);
+        }
+        if (savedBio != null && savedBio.isNotEmpty) _userBio = savedBio;
+        if (savedBank != null && savedBank.isNotEmpty) _bankAccount = savedBank;
+        if (savedPinHash != null && savedPinHash.isNotEmpty) _pinHash = savedPinHash;
+        if (savedDaily != null && savedDaily > 0) _dailyLimit = savedDaily;
+        if (savedMonthly != null && savedMonthly > 0) _monthlyLimit = savedMonthly;
+        if (savedVis == 'all' || savedVis == 'friends') _postVisibility = savedVis!;
+        if (savedNonFriendMsg != null) _allowNonFriendMessages = savedNonFriendMsg;
+        if (savedNotifTx != null) _notifyTransfers = savedNotifTx;
+        if (savedNotifChat != null) _notifyChats = savedNotifChat;
+        if (savedNotifTrip != null) _notifyTrips = savedNotifTrip;
+
+        _bioCtrl.text = _userBio;
+        _regBankCtrl.text = _bankAccount;
+        _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
+        _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveLocalPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('egm_lang', _lang);
+      await prefs.setString('egm_user_name', _userName);
+      await prefs.setString('egm_user_phone', _userPhone);
+      await prefs.setString('egm_user_bio', _userBio);
+      await prefs.setString('egm_bank_account', _bankAccount);
+      await prefs.setString('egm_pin_hash', _pinHash);
+      await prefs.setDouble('egm_daily_limit', _dailyLimit);
+      await prefs.setDouble('egm_monthly_limit', _monthlyLimit);
+      await prefs.setString('egm_post_visibility', _postVisibility);
+      await prefs.setBool('egm_allow_non_friend_msg', _allowNonFriendMessages);
+      await prefs.setBool('egm_notify_tx', _notifyTransfers);
+      await prefs.setBool('egm_notify_chat', _notifyChats);
+      await prefs.setBool('egm_notify_trip', _notifyTrips);
+    } catch (_) {}
+  }
+
   void _subscribeRealtimeMessages() {
     try {
       _messagesChannel = Supabase.instance.client
-          .channel('public:chat_messages_stream')
+          .channel('public:chat_messages_live')
           .onPostgresChanges(
             event: PostgresChangeEvent.insert,
             schema: 'public',
             table: 'chat_messages',
-            callback: (payload) {
+            callback: (_) {
               if (_activeRoomId != null && mounted) {
                 _loadMessages(_activeRoomId!);
               }
@@ -249,7 +337,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
               'account_barcode': _uniqueQrCode,
               'unique_qr_code': _uniqueQrCode,
               'bank_account_no': _bankAccount,
-              'pin_hash': base64Encode(utf8.encode(_walletPin)),
+              'pin_hash': _pinHash,
             })
             .select()
             .single();
@@ -283,7 +371,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final bank = _regBankCtrl.text.trim();
     final pin = _regPinCtrl.text.trim();
     if (phone.length < 8) {
-      _snack(_t('أدخل رقم هاتف صحيح لإنشاء الحساب أو التبديل إليه', 'Enter a valid phone number'));
+      _snack(_t('أدخل رقم هاتف صحيح', 'Enter a valid phone number'));
       return;
     }
     final newQr = _generateQrCode(phone);
@@ -291,48 +379,55 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       if (name.isNotEmpty) _userName = name;
       _userPhone = phone;
       if (bank.isNotEmpty) _bankAccount = bank;
-      if (pin.length >= 4) _walletPin = pin;
+      if (pin.length >= 4) _pinHash = _hashPin(pin);
       _uniqueQrCode = newQr;
       _walletId = null;
       _balance = 1000.0;
       _spentToday = 0.0;
       _spentMonth = 0.0;
     });
+    await _saveLocalPreferences();
     await _loadWallet();
     await _loadRelations();
     await _loadBookings();
-    _snack('${_t("تم تفعيل الحساب", "Account active")}: $_userName ($_uniqueQrCode)');
+    _snack('${_t("تم تفعيل الحساب", "Account active")}: $_userName');
   }
 
-  Future<void> _saveProfileSettings() async {
+  Future<void> _saveProfileAndSettings() async {
+    final dLim = double.tryParse(_dailyLimCtrl.text.trim());
+    final mLim = double.tryParse(_monthlyLimCtrl.text.trim());
     setState(() {
       _userBio = _bioCtrl.text.trim().isEmpty ? _userBio : _bioCtrl.text.trim();
       if (_regBankCtrl.text.trim().isNotEmpty) {
         _bankAccount = _regBankCtrl.text.trim();
       }
       if (_regPinCtrl.text.trim().length >= 4) {
-        _walletPin = _regPinCtrl.text.trim();
+        _pinHash = _hashPin(_regPinCtrl.text.trim());
+        _regPinCtrl.clear();
       }
+      if (dLim != null && dLim > 0) _dailyLimit = dLim;
+      if (mLim != null && mLim > 0) _monthlyLimit = mLim;
     });
+    await _saveLocalPreferences();
     try {
       if (_walletId != null) {
         await Supabase.instance.client.from('wallets').update({
           'bank_account_no': _bankAccount,
           'unique_qr_code': _uniqueQrCode,
-          'pin_hash': base64Encode(utf8.encode(_walletPin)),
+          'pin_hash': _pinHash,
         }).eq('id', _walletId!);
       }
     } catch (_) {}
-    _snack(_t('تم حفظ إعدادات الملف الشخصي والأمان', 'Profile & security settings saved'));
+    _snack(_t('تم حفظ الإعدادات والأمان والخصوصية', 'Settings, security & privacy saved'));
   }
 
   Future<bool> _confirmTransferPin(double amount) async {
     if (_spentToday + amount > _dailyLimit) {
-      _snack(_t('تجاوزت الحد اليومي المحدد', 'Daily limit exceeded'));
+      _snack(_t('تجاوزت الحد اليومي المحدد', 'Daily spending limit exceeded'));
       return false;
     }
     if (_spentMonth + amount > _monthlyLimit) {
-      _snack(_t('تجاوزت الحد الشهري المحدد', 'Monthly limit exceeded'));
+      _snack(_t('تجاوزت الحد الشهري المحدد', 'Monthly spending limit exceeded'));
       return false;
     }
     final ctrl = TextEditingController();
@@ -353,7 +448,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 obscureText: true,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(
-                  labelText: _t('رمز PIN الخاص بحسابك', 'Your account PIN'),
+                  labelText: _t('أدخل رمز PIN', 'Enter PIN'),
                   border: const OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -364,7 +459,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('إلغاء', 'Cancel'))),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == _walletPin),
+              onPressed: () => Navigator.pop(ctx, _hashPin(ctrl.text) == _pinHash),
               child: Text(_t('تأكيد', 'Confirm')),
             ),
           ],
@@ -378,11 +473,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final target = _transferTargetCtrl.text.trim();
     final amt = double.tryParse(_transferAmtCtrl.text.trim()) ?? 0;
     if (target.isEmpty || amt <= 0) {
-      _snack(_t('أدخل بيانات المستلم والمبلغ', 'Enter recipient and amount'));
+      _snack(_t('أدخل بيانات المستلم ومبلغاً صحيحاً', 'Enter recipient and valid amount'));
       return;
     }
     if (amt > _balance) {
-      _snack(_t('الرصيد غير كافٍ', 'Insufficient balance'));
+      _snack(_t('الرصيد الحالي غير كافٍ', 'Insufficient balance'));
       return;
     }
     final allowed = await _confirmTransferPin(amt);
@@ -398,7 +493,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final newSenderBal = _balance - amt;
     try {
       final db = Supabase.instance.client;
-      // البحث عن حساب المستلم في wallets إن وجد لإضافة الرصيد إليه لحظياً
       Map<String, dynamic>? recipientWallet;
       if (_transferMode == 'qr') {
         recipientWallet = await db.from('wallets').select().or('unique_qr_code.eq.$target,account_barcode.eq.$target').maybeSingle();
@@ -426,6 +520,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             _spentToday += amt;
             _spentMonth += amt;
             _transactions.insert(0, tx);
+            if (_notifyTransfers) {
+              _notifications.insert(0, '${_t("تحويل", "Transfer")}: $amt ${_t("ج.م", "EGP")} -> $target');
+            }
           });
         }
       }
@@ -445,7 +542,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       _transferTargetCtrl.clear();
       _snack(_t('تم التحويل اللحظي بنجاح', 'Instant transfer completed'));
     } catch (e) {
-      _snack('$e');
+      _snack('${_t("تعذر إتمام التحويل", "Transfer failed")}: $e');
     }
   }
 
@@ -465,7 +562,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final txt = _postCtrl.text.trim();
     final media = _postMediaCtrl.text.trim();
     if (txt.isEmpty && media.isEmpty) {
-      _snack(_t('اكتب منشوراً أو رابط وسائط', 'Write text or media URL'));
+      _snack(_t('اكتب منشوراً أو أضف رابط وسائط', 'Write a post or add media URL'));
       return;
     }
     try {
@@ -497,6 +594,17 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     if (p.isEmpty) return false;
     for (final r in _relations) {
       if (r['target_phone']?.toString().trim() == p && r['relation_status']?.toString() == 'blocked') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _isFriend(String phone) {
+    final p = phone.trim();
+    if (p.isEmpty) return false;
+    for (final r in _relations) {
+      if (r['target_phone']?.toString().trim() == p && r['relation_status']?.toString() == 'friend') {
         return true;
       }
     }
@@ -547,6 +655,23 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _friendPhoneCtrl.clear();
       });
       _snack(status == 'friend' ? _t('تمت إضافة الصديق', 'Friend added') : _t('تم الحظر', 'Blocked'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _unblockRelation(String phone) async {
+    try {
+      await Supabase.instance.client
+          .from('friendships')
+          .delete()
+          .eq('owner_phone', _userPhone)
+          .eq('target_phone', phone);
+      if (!mounted) return;
+      setState(() {
+        _relations.removeWhere((item) => item['target_phone']?.toString() == phone);
+      });
+      _snack(_t('تم فك الحظر', 'Unblocked'));
     } catch (e) {
       _snack('$e');
     }
@@ -703,6 +828,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       setState(() {
         _messages.add(row);
         _chatMsgCtrl.clear();
+        if (_notifyChats) {
+          _notifications.insert(0, '${_t("رسالة مرسلة", "Sent message")}: $text');
+        }
       });
     } catch (e) {
       _snack('$e');
@@ -757,6 +885,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _rides.insert(0, row);
         _pickupCtrl.clear();
         _dropoffCtrl.clear();
+        if (_notifyTrips) {
+          _notifications.insert(0, '${_t("طلب مشوار", "Ride order")}: $p -> $d');
+        }
       });
       _snack(_t('تم طلب المشوار', 'Ride requested'));
     } catch (e) {
@@ -824,6 +955,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     for (final p in _posts) {
       final authorPhone = p['author_phone']?.toString() ?? '';
       if (_isBlocked(authorPhone)) continue;
+      if (_postVisibility == 'friends' && authorPhone != _userPhone && !_isFriend(authorPhone)) continue;
       if (_feedSection == 'videos' && p['media_type']?.toString() != 'video') continue;
       posts.add(p);
     }
@@ -862,7 +994,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 ),
                 const SizedBox(width: 6),
                 ChoiceChip(
-                  label: Text(_t('الحساب والملف', 'Account & Profile')),
+                  label: Text(_t('الحساب والإعدادات', 'Account & Settings')),
                   selected: _feedSection == 'profile',
                   onSelected: (_) => setState(() => _feedSection = 'profile'),
                 ),
@@ -909,17 +1041,29 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     ],
                   ),
                   const Divider(height: 16),
-                  ..._relations.map(
-                    (r) => ListTile(
+                  ..._relations.map((r) {
+                    final phoneStr = r['target_phone']?.toString() ?? '';
+                    final isBlk = r['relation_status']?.toString() == 'blocked';
+                    return ListTile(
                       dense: true,
-                      title: Text('${r['target_name']} • ${r['target_phone']}'),
+                      title: Text('${r['target_name']} • $phoneStr'),
                       subtitle: Text('${r['relation_status']}'),
-                      trailing: TextButton(
-                        onPressed: () => _reportToController('${r['target_name']} (${r['target_phone']})'),
-                        child: Text(_t('إبلاغ', 'Report'), style: const TextStyle(color: Colors.red)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isBlk)
+                            TextButton(
+                              onPressed: () => _unblockRelation(phoneStr),
+                              child: Text(_t('فك الحظر', 'Unblock')),
+                            ),
+                          TextButton(
+                            onPressed: () => _reportToController('${r['target_name']} ($phoneStr)'),
+                            child: Text(_t('إبلاغ', 'Report'), style: const TextStyle(color: Colors.red)),
+                          ),
+                        ],
                       ),
-                    ),
-                  ),
+                    );
+                  }),
                 ],
               ),
             ),
@@ -964,7 +1108,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(_t('الملف الشخصي والباركود الفريد', 'Profile & Unique QR Code'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text(_t('الملف الشخصي والأمان والخصوصية', 'Profile, Security & Privacy'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(height: 6),
                   Text('${_t("الاسم", "Name")}: $_userName • ${_t("الهاتف", "Phone")}: $_userPhone'),
                   SelectableText('${_t("الباركود الفريد", "Unique Code")}: $_uniqueQrCode', style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
@@ -977,22 +1121,82 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: _regBankCtrl,
-                    decoration: InputDecoration(labelText: _t('تحديث رقم الحساب البنكي', 'Update bank account'), border: const OutlineInputBorder(), isDense: true),
+                    decoration: InputDecoration(labelText: _t('رقم الحساب البنكي', 'Bank account'), border: const OutlineInputBorder(), isDense: true),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _regPinCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: _t('تحديث رمز PIN (4 أرقام)', 'Update PIN (4 digits)'), border: const OutlineInputBorder(), isDense: true),
+                    decoration: InputDecoration(labelText: _t('رمز PIN جديد (4 أرقام أو أكثر)', 'New PIN (4+ digits)'), border: const OutlineInputBorder(), isDense: true),
                   ),
                   const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _dailyLimCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(labelText: _t('الحد اليومي', 'Daily limit'), border: const OutlineInputBorder(), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _monthlyLimCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(labelText: _t('الحد الشهري', 'Monthly limit'), border: const OutlineInputBorder(), isDense: true),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: _postVisibility,
+                    decoration: InputDecoration(labelText: _t('من يرى منشوراتي', 'Post visibility'), border: const OutlineInputBorder(), isDense: true),
+                    items: [
+                      DropdownMenuItem(value: 'all', child: Text(_t('الجميع', 'Everyone'))),
+                      DropdownMenuItem(value: 'friends', child: Text(_t('الأصدقاء فقط', 'Friends only'))),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _postVisibility = v);
+                    },
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_t('السماح بالرسائل من غير الأصدقاء', 'Allow messages from non-friends')),
+                    value: _allowNonFriendMessages,
+                    onChanged: (v) => setState(() => _allowNonFriendMessages = v),
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_t('تنبيهات التحويلات المالية', 'Transfer notifications')),
+                    value: _notifyTransfers,
+                    onChanged: (v) => setState(() => _notifyTransfers = v),
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_t('تنبيهات المحادثات', 'Chat notifications')),
+                    value: _notifyChats,
+                    onChanged: (v) => setState(() => _notifyChats = v),
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(_t('تنبيهات المشاوير', 'Ride notifications')),
+                    value: _notifyTrips,
+                    onChanged: (v) => setState(() => _notifyTrips = v),
+                  ),
+                  const SizedBox(height: 6),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                    onPressed: _saveProfileSettings,
-                    child: Text(_t('حفظ الملف الشخصي', 'Save Profile')),
+                    onPressed: _saveProfileAndSettings,
+                    child: Text(_t('حفظ الإعدادات محلياً وربطها', 'Save Settings')),
                   ),
                   const Divider(height: 20),
-                  Text(_t('إنشاء حساب جديد أو التبديل لحساب آخر', 'Create or Switch Account'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text(_t('إنشاء حساب أو التبديل لحساب آخر', 'Create or Switch Account'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _regNameCtrl,
@@ -1009,9 +1213,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     value: _accountRole,
                     decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                     items: [
-                      DropdownMenuItem(value: 'member', child: Text(_t('حساب مستخدم', 'Member'))),
-                      DropdownMenuItem(value: 'captain', child: Text(_t('حساب كابتن / سائق', 'Captain / Driver'))),
-                      DropdownMenuItem(value: 'org', child: Text(_t('حساب جهة / باص', 'Organization / Bus'))),
+                      DropdownMenuItem(value: 'member', child: Text(_t('مستخدم', 'Member'))),
+                      DropdownMenuItem(value: 'captain', child: Text(_t('كابتن / سائق', 'Captain'))),
+                      DropdownMenuItem(value: 'org', child: Text(_t('جهة / باص', 'Organization'))),
                     ],
                     onChanged: (v) {
                       if (v != null) setState(() => _accountRole = v);
@@ -1020,7 +1224,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   const SizedBox(height: 8),
                   OutlinedButton(
                     onPressed: _createOrSwitchAccount,
-                    child: Text(_t('تفعيل الحساب وتوليد باركود فريد', 'Activate Account & Generate Unique Code')),
+                    child: Text(_t('تفعيل الحساب وتوليد باركود فريد', 'Activate Account & Unique Code')),
                   ),
                 ],
               ),
@@ -1551,25 +1755,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           backgroundColor: _fbBlue,
           foregroundColor: Colors.white,
           actions: [
-            IconButton(icon: const Icon(Icons.refresh), onPressed: _syncAll),
-            TextButton(
-              onPressed: () => setState(() => _lang = _isAr ? 'en' : 'ar'),
-              child: Text(_isAr ? 'EN' : 'عربي', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-        body: tabs[_tab],
-        bottomNavigationBar: BottomNavigationBar(
-          currentIndex: _tab,
-          selectedItemColor: _fbBlue,
-          onTap: (i) => setState(() => _tab = i),
-          items: [
-            BottomNavigationBarItem(icon: const Icon(Icons.home), label: _t('الموجز', 'Feed')),
-            BottomNavigationBarItem(icon: const Icon(Icons.chat), label: _t('المحادثات', 'Chat')),
-            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Rides')),
-          ],
-        ),
-      ),
-    );
-  }
-}
+            IconButton(icon
