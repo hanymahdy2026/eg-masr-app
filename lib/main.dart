@@ -236,4 +236,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   String _generateQrCode(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     final tail = digits.length >= 6 ? digits.substring(digits.length - 6) : digits;
-    final rnd = Random.secure().nextInt(89999
+ final rnd = Random.secure().nextInt(899999) + 100000;
