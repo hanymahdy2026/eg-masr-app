@@ -133,32 +133,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       'category': 'hotel',
       'name_ar': 'فندق النيل بلازا',
       'name_en': 'Nile Plaza Hotel',
-      'offer_ar': 'خصم 20% + إفطار مجاني',
-      'offer_en': '20% off + free breakfast',
-      'price': 1200.0,
-    },
-    {
-      'id': 'r1',
-      'category': 'restaurant',
-      'name_ar': 'مطعم ليالي الشرق',
-      'name_en': 'Layali Al Sharq',
-      'offer_ar': 'جلسات عائلية + ضيافة ترحيبية',
-      'offer_en': 'Family seating + welcome hospitality',
-      'price': 550.0,
-    },
-    {
-      'id': 'c1',
-      'category': 'cafe',
-      'name_ar': 'كافيه روف العاشر',
-      'name_en': '10th Roof Cafe',
-      'offer_ar': 'ركن هادئ للعمل + مشروبات مختصة',
-      'offer_en': 'Quiet work corner + specialty drinks',
-      'price': 240.0,
-    },
-  ];
-  final List<dynamic> _bookings = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _uniqueQrCode = _generateQrCode(_userPhone);
+      'offer
