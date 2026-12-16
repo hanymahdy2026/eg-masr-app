@@ -225,8 +225,3 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     _agreedPriceCtrl.dispose();
     _bookingDateCtrl.dispose();
     _bookingGuestsCtrl.dispose();
-    _bookingNotesCtrl.dispose();
-    super.dispose();
-  }
-
-String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).toString();
