@@ -58,9 +58,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   String _t(String ar, String en) => _isAr ? ar : en;
 
   int _tab = 0;
-  String _feedSection = 'feed'; // feed / videos / friends / alerts / profile
+  String _feedSection = 'feed';
+  bool _isBusy = false;
 
-  // بيانات الحساب والملف الشخصي والأمان
   String _userName = 'Hany Mahdy';
   String _userPhone = '01012055498';
   String _userBio = 'EG MASR Member';
@@ -75,14 +75,12 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   double _spentToday = 0.0;
   double _spentMonth = 0.0;
 
-  // إعدادات الخصوصية والإشعارات المحفوظة محلياً
-  String _postVisibility = 'all'; // all / friends
+  String _postVisibility = 'all';
   bool _allowNonFriendMessages = true;
   bool _notifyTransfers = true;
   bool _notifyChats = true;
   bool _notifyTrips = true;
 
-  // حقول الحساب والملف الشخصي
   final TextEditingController _regNameCtrl = TextEditingController();
   final TextEditingController _regPhoneCtrl = TextEditingController();
   final TextEditingController _regBankCtrl = TextEditingController();
@@ -91,7 +89,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final TextEditingController _dailyLimCtrl = TextEditingController();
   final TextEditingController _monthlyLimCtrl = TextEditingController();
 
-  // الموجز والمنشورات
   final TextEditingController _postCtrl = TextEditingController();
   final TextEditingController _postMediaCtrl = TextEditingController();
   String _postType = 'text';
@@ -100,13 +97,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final List<String> _savedIds = [];
   final List<String> _notifications = [];
 
-  // الأصدقاء والحظر والبلاغات للمتحكم
   final TextEditingController _friendNameCtrl = TextEditingController();
   final TextEditingController _friendPhoneCtrl = TextEditingController();
   final List<dynamic> _relations = [];
   final List<dynamic> _adminReports = [];
 
-  // الشات الشخصي والجروب اللحظي
   final TextEditingController _roomTitleCtrl = TextEditingController();
   final TextEditingController _roomMembersCtrl = TextEditingController();
   final TextEditingController _chatMsgCtrl = TextEditingController();
@@ -116,13 +111,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final List<dynamic> _messages = [];
   RealtimeChannel? _messagesChannel;
 
-  // التحويل الفوري بين الحسابات
   final TextEditingController _transferTargetCtrl = TextEditingController();
   final TextEditingController _transferAmtCtrl = TextEditingController(text: '100');
-  String _transferMode = 'qr'; // qr / phone / bank
+  String _transferMode = 'qr';
   final List<dynamic> _transactions = [];
 
-  // اطلب مشوار
   String _rideType = 'motorcycle';
   final TextEditingController _pickupCtrl = TextEditingController();
   final TextEditingController _dropoffCtrl = TextEditingController();
@@ -130,8 +123,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final TextEditingController _agreedPriceCtrl = TextEditingController(text: '350');
   final List<dynamic> _rides = [];
 
-  // حجز الفنادق والمطاعم والكافيهات
   String _venueCatFilter = 'all';
+  final TextEditingController _bookingDateCtrl = TextEditingController(text: '2026-12-22');
+  final TextEditingController _bookingGuestsCtrl = TextEditingController(text: '2');
+  final TextEditingController _bookingNotesCtrl = TextEditingController();
   final List<dynamic> _venues = [
     {
       'id': 'h1',
@@ -205,12 +200,13 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     _dropoffCtrl.dispose();
     _kmCtrl.dispose();
     _agreedPriceCtrl.dispose();
+    _bookingDateCtrl.dispose();
+    _bookingGuestsCtrl.dispose();
+    _bookingNotesCtrl.dispose();
     super.dispose();
   }
 
-  String _hashPin(String pin) {
-    return sha256.convert(utf8.encode(pin.trim())).toString();
-  }
+  String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).toString();
 
   String _generateQrCode(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
@@ -313,15 +309,20 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _syncAll() async {
-    await Future.wait([
-      _loadWallet(),
-      _loadPosts(),
-      _loadRelations(),
-      _loadReports(),
-      _loadRooms(),
-      _loadRides(),
-      _loadBookings(),
-    ]);
+    setState(() => _isBusy = true);
+    try {
+      await Future.wait([
+        _loadWallet(),
+        _loadPosts(),
+        _loadRelations(),
+        _loadReports(),
+        _loadRooms(),
+        _loadRides(),
+        _loadBookings(),
+      ]);
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
   }
 
   Future<void> _loadWallet() async {
@@ -436,7 +437,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       builder: (ctx) => Directionality(
         textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
-          title: Text(_t('تأكيد التحويل (PIN)', 'Confirm Transfer (PIN)')),
+          title: Text(_t('تأكيد العملية (PIN)', 'Confirm Transaction (PIN)')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -482,7 +483,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     }
     final allowed = await _confirmTransferPin(amt);
     if (!allowed) {
-      _snack(_t('تم إلغاء التحويل أو رمز PIN غير صحيح', 'Cancelled or wrong PIN'));
+      _snack(_t('تم إلغاء العملية أو رمز PIN غير صحيح', 'Cancelled or wrong PIN'));
       return;
     }
 
@@ -770,6 +771,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       _snack(_t('أدخل اسم الشات أو الجروب', 'Enter room or group name'));
       return;
     }
+    if (!_allowNonFriendMessages && members.isNotEmpty && !_isFriend(members)) {
+      _snack(_t('إعدادات الخصوصية تسمح بالتواصل مع الأصدقاء فقط', 'Privacy settings allow friends only'));
+      return;
+    }
     try {
       final row = await Supabase.instance.client
           .from('chat_rooms')
@@ -802,17 +807,23 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .eq('room_id', roomId)
           .order('created_at', ascending: true);
       if (!mounted) return;
+      final filtered = <dynamic>[];
+      for (final m in _asList(rows)) {
+        final sender = m['sender_phone']?.toString() ?? '';
+        if (!_isBlocked(sender)) filtered.add(m);
+      }
       setState(() {
         _messages
           ..clear()
-          ..addAll(_asList(rows));
+          ..addAll(filtered);
       });
     } catch (_) {}
   }
 
   Future<void> _sendChatMessage() async {
     final text = _chatMsgCtrl.text.trim();
-    if (_activeRoomId == null || text.isEmpty) return;
+    if (_activeRoomId == null || text.isEmpty || _isBusy) return;
+    setState(() => _isBusy = true);
     try {
       final row = await Supabase.instance.client
           .from('chat_messages')
@@ -834,6 +845,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
     } catch (e) {
       _snack('$e');
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
     }
   }
 
@@ -904,6 +917,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         'status': nextStatus,
       }).eq('id', id);
       await _loadRides();
+      if (_notifyTrips && mounted) {
+        setState(() => _notifications.insert(0, '${_t("تحديث مشوار", "Trip update")}: $nextStatus'));
+      }
       _snack('${_t("حالة المشوار", "Ride status")}: $nextStatus');
     } catch (e) {
       _snack('$e');
@@ -928,6 +944,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _bookPlace(dynamic v) async {
     final name = _t(v['name_ar'].toString(), v['name_en'].toString());
+    final dateStr = _bookingDateCtrl.text.trim().isEmpty ? '2026-12-22' : _bookingDateCtrl.text.trim();
+    final guests = (int.tryParse(_bookingGuestsCtrl.text.trim()) ?? 2).clamp(1, 50);
+    final extraNote = _bookingNotesCtrl.text.trim();
+    final price = double.tryParse(v['price'].toString()) ?? 250.0;
+
     try {
       final row = await Supabase.instance.client
           .from('bookings')
@@ -935,16 +956,30 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             'user_phone': _userPhone,
             'category': v['category'],
             'venue_name': name,
-            'booking_date': '2026-12-22',
-            'guests_count': 2,
-            'notes': '${v["price"]} ${_t("ج.م", "EGP")}',
+            'booking_date': dateStr,
+            'guests_count': guests,
+            'notes': extraNote.isEmpty ? '$price ${_t("ج.م", "EGP")}' : '$price ${_t("ج.م", "EGP")} • $extraNote',
             'status': 'confirmed',
           })
           .select()
           .single();
       if (!mounted) return;
-      setState(() => _bookings.insert(0, row));
+      setState(() {
+        _bookings.insert(0, row);
+        _bookingNotesCtrl.clear();
+        _notifications.insert(0, '${_t("تأكيد حجز", "Booking confirmed")}: $name ($dateStr)');
+      });
       _snack('${_t("تم حجز", "Booked")}: $name');
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _updateBookingStatus(String bookingId, String newStatus) async {
+    try {
+      await Supabase.instance.client.from('bookings').update({'status': newStatus}).eq('id', bookingId);
+      await _loadBookings();
+      _snack('${_t("حالة الحجز", "Booking status")}: $newStatus');
     } catch (e) {
       _snack('$e');
     }
@@ -1673,21 +1708,29 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   const Divider(height: 16),
                   ..._rides.take(5).map((r) {
                     final st = r['status']?.toString() ?? '';
+                    final isDone = st == 'completed' || st == 'cancelled';
                     return ListTile(
                       dense: true,
                       title: Text('${r['ride_type']}: ${r['pickup_location']} -> ${r['dropoff_location']}'),
                       subtitle: Text(st),
-                      trailing: st.startsWith('searching')
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                TextButton(onPressed: () => _changeRideStatus(r, 'accepted'), child: Text(_t('قبول', 'Accept'))),
-                                TextButton(onPressed: () => _changeRideStatus(r, 'cancelled'), child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red))),
-                              ],
-                            )
-                          : (st == 'accepted'
-                              ? TextButton(onPressed: () => _changeRideStatus(r, 'completed'), child: Text(_t('إنهاء', 'Complete')))
-                              : null),
+                      trailing: isDone
+                          ? null
+                          : (st.startsWith('searching')
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'accepted'), child: Text(_t('قبول', 'Accept'))),
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'cancelled'), child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red))),
+                                  ],
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (st == 'accepted')
+                                      TextButton(onPressed: () => _changeRideStatus(r, 'in_progress'), child: Text(_t('بدء', 'Start'))),
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'completed'), child: Text(_t('إنهاء', 'Complete'))),
+                                  ],
+                                )),
                     );
                   }),
                 ],
@@ -1718,6 +1761,30 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   },
                 ),
                 const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _bookingDateCtrl,
+                        decoration: InputDecoration(labelText: _t('التاريخ', 'Date'), border: const OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _bookingGuestsCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(labelText: _t('العدد', 'Guests'), border: const OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _bookingNotesCtrl,
+                  decoration: InputDecoration(labelText: _t('ملاحظات الحجز (اختياري)', 'Booking notes (optional)'), border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 8),
                 ...venues.map(
                   (v) => Card(
                     color: const Color(0xFFF6F8F7),
@@ -1734,7 +1801,21 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 ),
                 if (_bookings.isNotEmpty) ...[
                   const Divider(height: 16),
-                  ..._bookings.take(4).map((b) => Text('• ${b['venue_name']} (${b['booking_date']}) - ${b['status']}')),
+                  ..._bookings.take(5).map((b) {
+                    final bId = b['id']?.toString() ?? '';
+                    final statusStr = b['status']?.toString() ?? '';
+                    return ListTile(
+                      dense: true,
+                      title: Text('${b['venue_name']} (${b['booking_date']})'),
+                      subtitle: Text('${_t("العدد", "Guests")}: ${b['guests_count']} • $statusStr'),
+                      trailing: (bId.isNotEmpty && statusStr != 'cancelled')
+                          ? TextButton(
+                              onPressed: () => _updateBookingStatus(bId, 'cancelled'),
+                              child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red)),
+                            )
+                          : null,
+                    );
+                  }),
                 ],
               ],
             ),
@@ -1755,4 +1836,33 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           backgroundColor: _fbBlue,
           foregroundColor: Colors.white,
           actions: [
-            IconButton(icon
+            if (_isBusy)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))),
+              ),
+            IconButton(icon: const Icon(Icons.refresh), onPressed: _syncAll),
+            TextButton(
+              onPressed: () {
+                setState(() => _lang = _isAr ? 'en' : 'ar');
+                _saveLocalPreferences();
+              },
+              child: Text(_isAr ? 'EN' : 'عربي', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+        body: tabs[_tab],
+        bottomNavigationBar: BottomNavigationBar(
+          currentIndex: _tab,
+          selectedItemColor: _fbBlue,
+          onTap: (i) => setState(() => _tab = i),
+          items: [
+            BottomNavigationBarItem(icon: const Icon(Icons.home), label: _t('الموجز', 'Feed')),
+            BottomNavigationBarItem(icon: const Icon(Icons.chat), label: _t('المحادثات', 'Chat')),
+            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Rides')),
+          ],
+        ),
+      ),
+    );
+  }
+}
