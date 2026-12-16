@@ -229,11 +229,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     super.dispose();
   }
 
-  String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).toString();
-
-  String _normalizeLookup(String raw) => raw.replaceAll(RegExp(r'\s+'), '').trim();
-
-  String _generateQrCode(String phone) {
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    final tail = digits.length >= 6 ? digits.substring(digits.length - 6) : digits;
- final rnd = Random.secure().nextInt(899999) + 100000;
+  String
