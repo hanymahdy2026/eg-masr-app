@@ -14,11 +14,11 @@ Future<void> main() async {
     url: kSupabaseUrl,
     anonKey: kSupabaseAnonKey,
   );
-  runApp(const EgMasrSuperApp());
+  runApp(const EgMasrApp());
 }
 
-class EgMasrSuperApp extends StatelessWidget {
-  const EgMasrSuperApp({super.key});
+class EgMasrApp extends StatelessWidget {
+  const EgMasrApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -35,19 +35,19 @@ class EgMasrSuperApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const EgMasrMainScreen(),
+      home: const EgMasrHomeScreen(),
     );
   }
 }
 
-class EgMasrMainScreen extends StatefulWidget {
-  const EgMasrMainScreen({super.key});
+class EgMasrHomeScreen extends StatefulWidget {
+  const EgMasrHomeScreen({super.key});
 
   @override
-  State<EgMasrMainScreen> createState() => _EgMasrMainScreenState();
+  State<EgMasrHomeScreen> createState() => _EgMasrHomeScreenState();
 }
 
-class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
+class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   static const Color _fbBlue = Color(0xFF1877F2);
   static const Color _green = Color(0xFF006A4E);
 
@@ -55,18 +55,30 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   bool get _isAr => _lang == 'ar';
   String _t(String ar, String en) => _isAr ? ar : en;
 
-  // الصفحة الأولى دائماً هي الموجز (0)
   int _tab = 0;
-  // أقسام داخل صفحة الموجز: feed / videos / friends / alerts / settings
-  String _feedSection = 'feed';
+  String _feedSection = 'feed'; // feed / videos / friends / alerts / profile
 
-  final String _userName = 'Hany Mahdy';
-  final String _userPhone = '01012055498';
+  // بيانات الحساب النشط والملف الشخصي
+  String _userName = 'Hany Mahdy';
+  String _userPhone = '01012055498';
+  String _userBio = 'EG MASR Member';
+  String _accountRole = 'member'; // member / captain / org
   String _bankAccount = 'EG3800030000101205549801';
   late String _uniqueQrCode;
   String? _walletId;
   double _balance = 1500.00;
-  final String _walletPin = '1234';
+  String _walletPin = '1234';
+  double _dailyLimit = 1000.0;
+  double _monthlyLimit = 10000.0;
+  double _spentToday = 0.0;
+  double _spentMonth = 0.0;
+
+  // حقول إنشاء حساب / تبديل حساب / تعديل الملف الشخصي
+  final TextEditingController _regNameCtrl = TextEditingController();
+  final TextEditingController _regPhoneCtrl = TextEditingController();
+  final TextEditingController _regBankCtrl = TextEditingController();
+  final TextEditingController _regPinCtrl = TextEditingController();
+  final TextEditingController _bioCtrl = TextEditingController();
 
   // الموجز والمنشورات
   final TextEditingController _postCtrl = TextEditingController();
@@ -83,7 +95,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final List<dynamic> _relations = [];
   final List<dynamic> _adminReports = [];
 
-  // الشات الشخصي والجروب
+  // الشات الشخصي والجروب اللحظي
   final TextEditingController _roomTitleCtrl = TextEditingController();
   final TextEditingController _roomMembersCtrl = TextEditingController();
   final TextEditingController _chatMsgCtrl = TextEditingController();
@@ -91,15 +103,15 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final List<dynamic> _rooms = [];
   String? _activeRoomId;
   final List<dynamic> _messages = [];
-  Timer? _chatPollTimer;
+  RealtimeChannel? _messagesChannel;
 
-  // الباركود الفريد والتحويل الفوري (باركود / هاتف / حساب بنكي)
-  final TextEditingController _scanOrTargetCtrl = TextEditingController();
+  // التحويل الفوري بين الحسابات
+  final TextEditingController _transferTargetCtrl = TextEditingController();
   final TextEditingController _transferAmtCtrl = TextEditingController(text: '100');
   String _transferMode = 'qr'; // qr / phone / bank
   final List<dynamic> _transactions = [];
 
-  // اطلب مشوار (موتسيكل وملاكي بسعر أوبر التقريبي، وربع نقل وجامبو بالاتفاق)
+  // اطلب مشوار
   String _rideType = 'motorcycle';
   final TextEditingController _pickupCtrl = TextEditingController();
   final TextEditingController _dropoffCtrl = TextEditingController();
@@ -107,7 +119,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   final TextEditingController _agreedPriceCtrl = TextEditingController(text: '350');
   final List<dynamic> _rides = [];
 
-  // حجز الفنادق والمطاعم والكافيهات المنسق
+  // حجز الفنادق والمطاعم والكافيهات
   String _venueCatFilter = 'all';
   final List<dynamic> _venues = [
     {
@@ -143,19 +155,22 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   @override
   void initState() {
     super.initState();
-    _uniqueQrCode = _buildUniqueAccountCode(_userPhone);
-    _notifications.add(_t('مرحباً بك في موجز EG MASR الرئيسي', 'Welcome to EG MASR main feed'));
-    _syncEverything();
-    _chatPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (_activeRoomId != null && mounted) {
-        _loadMessages(_activeRoomId!);
-      }
-    });
+    _uniqueQrCode = _generateQrCode(_userPhone);
+    _bioCtrl.text = _userBio;
+    _regBankCtrl.text = _bankAccount;
+    _notifications.add(_t('مرحباً بك في EG MASR', 'Welcome to EG MASR'));
+    _syncAll();
+    _subscribeRealtimeMessages();
   }
 
   @override
   void dispose() {
-    _chatPollTimer?.cancel();
+    _messagesChannel?.unsubscribe();
+    _regNameCtrl.dispose();
+    _regPhoneCtrl.dispose();
+    _regBankCtrl.dispose();
+    _regPinCtrl.dispose();
+    _bioCtrl.dispose();
     _postCtrl.dispose();
     _postMediaCtrl.dispose();
     _friendNameCtrl.dispose();
@@ -163,7 +178,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     _roomTitleCtrl.dispose();
     _roomMembersCtrl.dispose();
     _chatMsgCtrl.dispose();
-    _scanOrTargetCtrl.dispose();
+    _transferTargetCtrl.dispose();
     _transferAmtCtrl.dispose();
     _pickupCtrl.dispose();
     _dropoffCtrl.dispose();
@@ -172,11 +187,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     super.dispose();
   }
 
-  String _buildUniqueAccountCode(String phone) {
+  String _generateQrCode(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     final tail = digits.length >= 6 ? digits.substring(digits.length - 6) : digits;
-    final code = Random.secure().nextInt(899999) + 100000;
-    return 'EGM-QR-$tail-$code';
+    final rnd = Random.secure().nextInt(899999) + 100000;
+    return 'EGM-$tail-$rnd';
   }
 
   List<dynamic> _asList(dynamic raw) {
@@ -191,29 +206,25 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     );
   }
 
-  bool _isBlocked(String phone) {
-    final p = phone.trim();
-    if (p.isEmpty) return false;
-    for (final r in _relations) {
-      if (r['target_phone']?.toString().trim() == p && r['relation_status']?.toString() == 'blocked') {
-        return true;
-      }
-    }
-    return false;
+  void _subscribeRealtimeMessages() {
+    try {
+      _messagesChannel = Supabase.instance.client
+          .channel('public:chat_messages_stream')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'chat_messages',
+            callback: (payload) {
+              if (_activeRoomId != null && mounted) {
+                _loadMessages(_activeRoomId!);
+              }
+            },
+          )
+          .subscribe();
+    } catch (_) {}
   }
 
-  bool _isFriend(String phone) {
-    final p = phone.trim();
-    if (p.isEmpty) return false;
-    for (final r in _relations) {
-      if (r['target_phone']?.toString().trim() == p && r['relation_status']?.toString() == 'friend') {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  Future<void> _syncEverything() async {
+  Future<void> _syncAll() async {
     await Future.wait([
       _loadWallet(),
       _loadPosts(),
@@ -238,6 +249,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
               'account_barcode': _uniqueQrCode,
               'unique_qr_code': _uniqueQrCode,
               'bank_account_no': _bankAccount,
+              'pin_hash': base64Encode(utf8.encode(_walletPin)),
             })
             .select()
             .single();
@@ -245,7 +257,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       final wId = w['id']?.toString();
       List<dynamic> txs = [];
       if (wId != null) {
-        final rawTx = await db.from('wallet_transactions').select().eq('wallet_id', wId).order('created_at', ascending: false);
+        final rawTx = await db
+            .from('wallet_transactions')
+            .select()
+            .eq('wallet_id', wId)
+            .order('created_at', ascending: false);
         txs = _asList(rawTx);
       }
       if (!mounted) return;
@@ -261,14 +277,71 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     } catch (_) {}
   }
 
-  Future<bool> _confirmPin(double amount) async {
+  Future<void> _createOrSwitchAccount() async {
+    final name = _regNameCtrl.text.trim();
+    final phone = _regPhoneCtrl.text.trim();
+    final bank = _regBankCtrl.text.trim();
+    final pin = _regPinCtrl.text.trim();
+    if (phone.length < 8) {
+      _snack(_t('أدخل رقم هاتف صحيح لإنشاء الحساب أو التبديل إليه', 'Enter a valid phone number'));
+      return;
+    }
+    final newQr = _generateQrCode(phone);
+    setState(() {
+      if (name.isNotEmpty) _userName = name;
+      _userPhone = phone;
+      if (bank.isNotEmpty) _bankAccount = bank;
+      if (pin.length >= 4) _walletPin = pin;
+      _uniqueQrCode = newQr;
+      _walletId = null;
+      _balance = 1000.0;
+      _spentToday = 0.0;
+      _spentMonth = 0.0;
+    });
+    await _loadWallet();
+    await _loadRelations();
+    await _loadBookings();
+    _snack('${_t("تم تفعيل الحساب", "Account active")}: $_userName ($_uniqueQrCode)');
+  }
+
+  Future<void> _saveProfileSettings() async {
+    setState(() {
+      _userBio = _bioCtrl.text.trim().isEmpty ? _userBio : _bioCtrl.text.trim();
+      if (_regBankCtrl.text.trim().isNotEmpty) {
+        _bankAccount = _regBankCtrl.text.trim();
+      }
+      if (_regPinCtrl.text.trim().length >= 4) {
+        _walletPin = _regPinCtrl.text.trim();
+      }
+    });
+    try {
+      if (_walletId != null) {
+        await Supabase.instance.client.from('wallets').update({
+          'bank_account_no': _bankAccount,
+          'unique_qr_code': _uniqueQrCode,
+          'pin_hash': base64Encode(utf8.encode(_walletPin)),
+        }).eq('id', _walletId!);
+      }
+    } catch (_) {}
+    _snack(_t('تم حفظ إعدادات الملف الشخصي والأمان', 'Profile & security settings saved'));
+  }
+
+  Future<bool> _confirmTransferPin(double amount) async {
+    if (_spentToday + amount > _dailyLimit) {
+      _snack(_t('تجاوزت الحد اليومي المحدد', 'Daily limit exceeded'));
+      return false;
+    }
+    if (_spentMonth + amount > _monthlyLimit) {
+      _snack(_t('تجاوزت الحد الشهري المحدد', 'Monthly limit exceeded'));
+      return false;
+    }
     final ctrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
-          title: Text(_t('تأكيد التحويل برمز PIN', 'Confirm Transfer PIN')),
+          title: Text(_t('تأكيد التحويل (PIN)', 'Confirm Transfer (PIN)')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -280,7 +353,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 obscureText: true,
                 keyboardType: TextInputType.number,
                 decoration: InputDecoration(
-                  labelText: _t('رمز PIN (الافتراضي 1234)', 'PIN (default 1234)'),
+                  labelText: _t('رمز PIN الخاص بحسابك', 'Your account PIN'),
                   border: const OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -301,37 +374,47 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     return ok == true;
   }
 
-  Future<void> _sendInstantTransfer() async {
-    final target = _scanOrTargetCtrl.text.trim();
+  Future<void> _executeTransfer() async {
+    final target = _transferTargetCtrl.text.trim();
     final amt = double.tryParse(_transferAmtCtrl.text.trim()) ?? 0;
     if (target.isEmpty || amt <= 0) {
-      _snack(_t('أدخل الباركود أو رقم الهاتف أو الحساب البنكي ومبلغاً صحيحاً', 'Enter QR/code, phone, or bank account and valid amount'));
+      _snack(_t('أدخل بيانات المستلم والمبلغ', 'Enter recipient and amount'));
       return;
     }
     if (amt > _balance) {
-      _snack(_t('الرصيد الحالي غير كافٍ', 'Insufficient balance'));
+      _snack(_t('الرصيد غير كافٍ', 'Insufficient balance'));
       return;
     }
-    final allowed = await _confirmPin(amt);
+    final allowed = await _confirmTransferPin(amt);
     if (!allowed) {
       _snack(_t('تم إلغاء التحويل أو رمز PIN غير صحيح', 'Cancelled or wrong PIN'));
       return;
     }
 
     final modeLabel = _transferMode == 'qr'
-        ? _t('باركود/مسح فوري', 'QR/Instant Scan')
+        ? _t('باركود/مسح فوري', 'QR/Scan')
         : (_transferMode == 'phone' ? _t('رقم هاتف', 'Phone') : _t('حساب بنكي', 'Bank Account'));
 
-    final newBal = _balance - amt;
+    final newSenderBal = _balance - amt;
     try {
       final db = Supabase.instance.client;
+      // البحث عن حساب المستلم في wallets إن وجد لإضافة الرصيد إليه لحظياً
+      Map<String, dynamic>? recipientWallet;
+      if (_transferMode == 'qr') {
+        recipientWallet = await db.from('wallets').select().or('unique_qr_code.eq.$target,account_barcode.eq.$target').maybeSingle();
+      } else if (_transferMode == 'phone') {
+        recipientWallet = await db.from('wallets').select().eq('user_phone', target).maybeSingle();
+      } else {
+        recipientWallet = await db.from('wallets').select().eq('bank_account_no', target).maybeSingle();
+      }
+
       if (_walletId != null) {
-        await db.from('wallets').update({'balance': newBal}).eq('id', _walletId!);
+        await db.from('wallets').update({'balance': newSenderBal}).eq('id', _walletId!);
         final tx = await db
             .from('wallet_transactions')
             .insert({
               'wallet_id': _walletId,
-              'type': 'instant_transfer',
+              'type': 'transfer_out',
               'amount': amt,
               'note': '$modeLabel -> $target',
             })
@@ -339,19 +422,28 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             .single();
         if (mounted) {
           setState(() {
-            _balance = newBal;
+            _balance = newSenderBal;
+            _spentToday += amt;
+            _spentMonth += amt;
             _transactions.insert(0, tx);
-            _notifications.insert(0, '${_t("تحويل لحظي", "Instant transfer")}: $amt ${_t("ج.م", "EGP")} -> $target');
           });
         }
-      } else if (mounted) {
-        setState(() {
-          _balance = newBal;
-          _transactions.insert(0, {'type': 'instant_transfer', 'amount': amt, 'note': '$modeLabel -> $target'});
+      }
+
+      if (recipientWallet != null && recipientWallet['id'] != null) {
+        final recId = recipientWallet['id'].toString();
+        final recOldBal = double.tryParse(recipientWallet['balance'].toString()) ?? 0.0;
+        await db.from('wallets').update({'balance': recOldBal + amt}).eq('id', recId);
+        await db.from('wallet_transactions').insert({
+          'wallet_id': recId,
+          'type': 'transfer_in',
+          'amount': amt,
+          'note': '${_t("من", "From")} $_userPhone ($modeLabel)',
         });
       }
-      _scanOrTargetCtrl.clear();
-      _snack(_t('تم تحويل المبلغ في لحظتها بنجاح', 'Amount transferred instantly'));
+
+      _transferTargetCtrl.clear();
+      _snack(_t('تم التحويل اللحظي بنجاح', 'Instant transfer completed'));
     } catch (e) {
       _snack('$e');
     }
@@ -369,11 +461,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     } catch (_) {}
   }
 
-  Future<void> _createPost() async {
+  Future<void> _publishPost() async {
     final txt = _postCtrl.text.trim();
     final media = _postMediaCtrl.text.trim();
     if (txt.isEmpty && media.isEmpty) {
-      _snack(_t('اكتب منشوراً أو أضف رابط فيديو/صورة', 'Write a post or add video/image URL'));
+      _snack(_t('اكتب منشوراً أو رابط وسائط', 'Write text or media URL'));
       return;
     }
     try {
@@ -383,7 +475,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             'author_phone': _userPhone,
             'author_name': _userName,
             'media_type': _postType,
-            'content': txt.isEmpty ? _t('مشاركة وسائط', 'Media share') : txt,
+            'content': txt.isEmpty ? _t('منشور وسائط', 'Media post') : txt,
             'media_url': media.isEmpty ? null : media,
           })
           .select()
@@ -394,15 +486,30 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
         _postCtrl.clear();
         _postMediaCtrl.clear();
       });
-      _snack(_t('تم نشر المنشور في الموجز', 'Published to feed'));
+      _snack(_t('تم النشر', 'Published'));
     } catch (e) {
       _snack('$e');
     }
   }
 
+  bool _isBlocked(String phone) {
+    final p = phone.trim();
+    if (p.isEmpty) return false;
+    for (final r in _relations) {
+      if (r['target_phone']?.toString().trim() == p && r['relation_status']?.toString() == 'blocked') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> _loadRelations() async {
     try {
-      final rows = await Supabase.instance.client.from('friendships').select().eq('owner_phone', _userPhone).order('created_at', ascending: false);
+      final rows = await Supabase.instance.client
+          .from('friendships')
+          .select()
+          .eq('owner_phone', _userPhone)
+          .order('created_at', ascending: false);
       if (!mounted) return;
       setState(() {
         _relations
@@ -413,59 +520,56 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
   }
 
   Future<void> _setRelation(String name, String phone, String status) async {
-    final cleanPhone = phone.trim();
-    if (cleanPhone.isEmpty) {
-      _snack(_t('أدخل رقم الهاتف أولاً', 'Enter phone number first'));
+    final p = phone.trim();
+    if (p.isEmpty) {
+      _snack(_t('أدخل رقم الهاتف', 'Enter phone number'));
       return;
     }
-    final cleanName = name.trim().isEmpty ? cleanPhone : name.trim();
+    final n = name.trim().isEmpty ? p : name.trim();
     try {
       final db = Supabase.instance.client;
-      await db.from('friendships').delete().eq('owner_phone', _userPhone).eq('target_phone', cleanPhone);
+      await db.from('friendships').delete().eq('owner_phone', _userPhone).eq('target_phone', p);
       final row = await db
           .from('friendships')
           .insert({
             'owner_phone': _userPhone,
-            'target_phone': cleanPhone,
-            'target_name': cleanName,
+            'target_phone': p,
+            'target_name': n,
             'relation_status': status,
           })
           .select()
           .single();
       if (!mounted) return;
       setState(() {
-        _relations.removeWhere((item) => item['target_phone']?.toString() == cleanPhone);
+        _relations.removeWhere((item) => item['target_phone']?.toString() == p);
         _relations.insert(0, row);
         _friendNameCtrl.clear();
         _friendPhoneCtrl.clear();
       });
-      _snack(status == 'friend' ? _t('تمت إضافة الصديق', 'Friend added') : _t('تم حظر الحساب', 'Account blocked'));
+      _snack(status == 'friend' ? _t('تمت إضافة الصديق', 'Friend added') : _t('تم الحظر', 'Blocked'));
     } catch (e) {
       _snack('$e');
     }
   }
 
-  Future<void> _reportToController(String reportedTarget) async {
+  Future<void> _reportToController(String target) async {
     final reasonCtrl = TextEditingController();
-    final sent = await showDialog<bool>(
+    final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
-          title: Text(_t('إبلاغ إلى متحكم التطبيق', 'Report to App Controller')),
+          title: Text(_t('إبلاغ إلى متحكم التطبيق', 'Report to Controller')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${_t("الجهة المبلغ عنها", "Reported")}: $reportedTarget'),
+              Text(target),
               const SizedBox(height: 8),
               TextField(
                 controller: reasonCtrl,
                 maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: _t('سبب البلاغ', 'Report reason'),
-                  border: const OutlineInputBorder(),
-                ),
+                decoration: InputDecoration(labelText: _t('سبب البلاغ', 'Reason'), border: const OutlineInputBorder()),
               ),
             ],
           ),
@@ -474,21 +578,21 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
               onPressed: () => Navigator.pop(ctx, true),
-              child: Text(_t('إرسال البلاغ', 'Send Report')),
+              child: Text(_t('إرسال', 'Send')),
             ),
           ],
         ),
       ),
     );
-    if (sent != true) return;
-    final reason = reasonCtrl.text.trim().isEmpty ? _t('مخالفة محتوى أو سلوك', 'Policy or behavior report') : reasonCtrl.text.trim();
+    if (confirm != true) return;
+    final reason = reasonCtrl.text.trim().isEmpty ? _t('بلاغ مخالفة', 'Policy report') : reasonCtrl.text.trim();
     try {
       final row = await Supabase.instance.client
           .from('admin_reports')
           .insert({
             'admin_phone': kAdminControllerPhone,
             'reporter_phone': _userPhone,
-            'reported_target': reportedTarget,
+            'reported_target': target,
             'reason': reason,
             'status': 'open',
           })
@@ -497,10 +601,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       if (mounted) {
         setState(() {
           _adminReports.insert(0, row);
-          _notifications.insert(0, '${_t("تم إرسال بلاغ للمتحكم ضد", "Report sent to admin for")}: $reportedTarget');
+          _notifications.insert(0, '${_t("بلاغ مرسل للمتحكم", "Report sent")}: $target');
         });
       }
-      _snack(_t('تم إرسال البلاغ مباشرة إلى متحكم التطبيق', 'Report delivered to app controller'));
+      _snack(_t('تم إرسال البلاغ للمتحكم', 'Report sent to controller'));
     } catch (e) {
       _snack('$e');
     }
@@ -523,27 +627,22 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
       final rows = await Supabase.instance.client.from('chat_rooms').select().order('created_at', ascending: false);
       if (!mounted) return;
       final list = _asList(rows);
-      String? chosen = _activeRoomId;
-      if (chosen == null && list.isNotEmpty) {
-        chosen = list.first['id']?.toString();
-      }
+      final chosen = _activeRoomId ?? (list.isNotEmpty ? list.first['id']?.toString() : null);
       setState(() {
         _rooms
           ..clear()
           ..addAll(list);
         _activeRoomId = chosen;
       });
-      if (chosen != null) {
-        await _loadMessages(chosen);
-      }
+      if (chosen != null) await _loadMessages(chosen);
     } catch (_) {}
   }
 
-  Future<void> _createChatRoom() async {
+  Future<void> _createRoom() async {
     final title = _roomTitleCtrl.text.trim();
     final members = _roomMembersCtrl.text.trim();
     if (title.isEmpty) {
-      _snack(_t('أدخل اسم الشات أو الجروب', 'Enter chat or group name'));
+      _snack(_t('أدخل اسم الشات أو الجروب', 'Enter room or group name'));
       return;
     }
     try {
@@ -556,16 +655,15 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           })
           .select()
           .single();
-      final newId = row['id']?.toString();
+      final id = row['id']?.toString();
       if (!mounted) return;
       setState(() {
         _rooms.insert(0, row);
-        _activeRoomId = newId;
+        _activeRoomId = id;
         _roomTitleCtrl.clear();
         _roomMembersCtrl.clear();
       });
-      if (newId != null) await _loadMessages(newId);
-      _snack(_t('تم إنشاء المحادثة', 'Chat created'));
+      if (id != null) await _loadMessages(id);
     } catch (e) {
       _snack('$e');
     }
@@ -587,9 +685,9 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     } catch (_) {}
   }
 
-  Future<void> _sendMessage() async {
-    final body = _chatMsgCtrl.text.trim();
-    if (_activeRoomId == null || body.isEmpty) return;
+  Future<void> _sendChatMessage() async {
+    final text = _chatMsgCtrl.text.trim();
+    if (_activeRoomId == null || text.isEmpty) return;
     try {
       final row = await Supabase.instance.client
           .from('chat_messages')
@@ -597,7 +695,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             'room_id': _activeRoomId,
             'sender_phone': _userPhone,
             'sender_name': _userName,
-            'body': body,
+            'body': text,
           })
           .select()
           .single();
@@ -611,16 +709,15 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     }
   }
 
-  // تسعير أوبر التقريبي للموتسيكل والملاكي، والربع نقل والجامبو بالاتفاق
-  String _rideFareSummary() {
+  String _estimateTripPrice() {
     if (_rideType == 'quarter_truck' || _rideType == 'jumbo') {
-      final agreed = double.tryParse(_agreedPriceCtrl.text.trim()) ?? 0;
-      return '${_t("التسعير: بالاتفاق", "Pricing: By Agreement")} (${agreed > 0 ? "${agreed.toStringAsFixed(0)} ${_t("ج.م", "EGP")}" : _t("حدد السعر المتفق عليه", "Set agreed price")})';
+      final agreed = _agreedPriceCtrl.text.trim();
+      return '${_t("بالاتفاق", "By Agreement")}: ${agreed.isEmpty ? "-" : agreed} ${_t("ج.م", "EGP")}';
     }
     final km = double.tryParse(_kmCtrl.text.trim()) ?? 10;
     final safeKm = km <= 0 ? 5 : km;
     final fare = _rideType == 'motorcycle' ? (12.0 + safeKm * 3.2) : (22.0 + safeKm * 6.5);
-    return '${_t("تقدير المشوار (أسلوب أوبر)", "Estimated Uber-style fare")}: ${fare.toStringAsFixed(0)} ${_t("ج.م", "EGP")}';
+    return '${_t("تقدير أوبر", "Uber estimate")}: ${fare.toStringAsFixed(0)} ${_t("ج.م", "EGP")}';
   }
 
   Future<void> _loadRides() async {
@@ -635,28 +732,23 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     } catch (_) {}
   }
 
-  Future<void> _orderTrip() async {
-    final pick = _pickupCtrl.text.trim();
-    final drop = _dropoffCtrl.text.trim();
-    if (pick.isEmpty || drop.isEmpty) {
+  Future<void> _createRideOrder() async {
+    final p = _pickupCtrl.text.trim();
+    final d = _dropoffCtrl.text.trim();
+    if (p.isEmpty || d.isEmpty) {
       _snack(_t('أدخل نقطة الانطلاق والوجهة', 'Enter pickup and dropoff'));
       return;
     }
-    final isAgreement = _rideType == 'quarter_truck' || _rideType == 'jumbo';
-    final km = double.tryParse(_kmCtrl.text.trim()) ?? 10;
-    final fareText = isAgreement
-        ? '${_t("بالاتفاق", "By agreement")} (${_agreedPriceCtrl.text.trim().isEmpty ? "-" : _agreedPriceCtrl.text.trim()} ${_t("ج.م", "EGP")})'
-        : '${(12.0 + km * (_rideType == 'motorcycle' ? 3.2 : 6.5)).toStringAsFixed(0)} ${_t("ج.م", "EGP")}';
-
+    final statusLabel = 'searching (${_estimateTripPrice()})';
     try {
       final row = await Supabase.instance.client
           .from('rides')
           .insert({
             'rider_phone': _userPhone,
             'ride_type': _rideType,
-            'pickup_location': pick,
-            'dropoff_location': drop,
-            'status': 'searching ($fareText)',
+            'pickup_location': p,
+            'dropoff_location': d,
+            'status': statusLabel,
           })
           .select()
           .single();
@@ -666,7 +758,22 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
         _pickupCtrl.clear();
         _dropoffCtrl.clear();
       });
-      _snack(_t('تم تسجيل طلبك في «اطلب مشوار»', 'Trip requested in Order a Ride'));
+      _snack(_t('تم طلب المشوار', 'Ride requested'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _changeRideStatus(dynamic ride, String nextStatus) async {
+    final id = ride['id']?.toString();
+    if (id == null) return;
+    try {
+      await Supabase.instance.client.from('rides').update({
+        'captain_phone': _userPhone,
+        'status': nextStatus,
+      }).eq('id', id);
+      await _loadRides();
+      _snack('${_t("حالة المشوار", "Ride status")}: $nextStatus');
     } catch (e) {
       _snack('$e');
     }
@@ -674,7 +781,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
 
   Future<void> _loadBookings() async {
     try {
-      final rows = await Supabase.instance.client.from('bookings').select().eq('user_phone', _userPhone).order('created_at', ascending: false);
+      final rows = await Supabase.instance.client
+          .from('bookings')
+          .select()
+          .eq('user_phone', _userPhone)
+          .order('created_at', ascending: false);
       if (!mounted) return;
       setState(() {
         _bookings
@@ -684,9 +795,8 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     } catch (_) {}
   }
 
-  Future<void> _bookVenue(dynamic v) async {
+  Future<void> _bookPlace(dynamic v) async {
     final name = _t(v['name_ar'].toString(), v['name_en'].toString());
-    final price = double.tryParse(v['price'].toString()) ?? 250.0;
     try {
       final row = await Supabase.instance.client
           .from('bookings')
@@ -694,34 +804,33 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             'user_phone': _userPhone,
             'category': v['category'],
             'venue_name': name,
-            'booking_date': '2026-12-20',
+            'booking_date': '2026-12-22',
             'guests_count': 2,
-            'notes': '$price ${_t("ج.م", "EGP")}',
+            'notes': '${v["price"]} ${_t("ج.م", "EGP")}',
             'status': 'confirmed',
           })
           .select()
           .single();
       if (!mounted) return;
       setState(() => _bookings.insert(0, row));
-      _snack('${_t("تم تأكيد حجز", "Booked")}: $name');
+      _snack('${_t("تم حجز", "Booked")}: $name');
     } catch (e) {
       _snack('$e');
     }
   }
 
-  Widget _buildFacebookLikeFeedTab() {
-    final filteredPosts = <dynamic>[];
+  Widget _buildFeedTab() {
+    final posts = <dynamic>[];
     for (final p in _posts) {
       final authorPhone = p['author_phone']?.toString() ?? '';
       if (_isBlocked(authorPhone)) continue;
       if (_feedSection == 'videos' && p['media_type']?.toString() != 'video') continue;
-      filteredPosts.add(p);
+      posts.add(p);
     }
 
     return ListView(
       padding: const EdgeInsets.all(10),
       children: [
-        // شريط أقسام بأسلوب فيسبوك: الموجز، الفيديوهات، الأصدقاء، الإشعارات، الإعدادات
         Card(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -747,15 +856,15 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 ),
                 const SizedBox(width: 6),
                 ChoiceChip(
-                  label: Text('${_t("الإشعارات", "Notifications")} (${_notifications.length})'),
+                  label: Text('${_t("الإشعارات", "Alerts")} (${_notifications.length})'),
                   selected: _feedSection == 'alerts',
                   onSelected: (_) => setState(() => _feedSection = 'alerts'),
                 ),
                 const SizedBox(width: 6),
                 ChoiceChip(
-                  label: Text(_t('الإعدادات', 'Settings')),
-                  selected: _feedSection == 'settings',
-                  onSelected: (_) => setState(() => _feedSection = 'settings'),
+                  label: Text(_t('الحساب والملف', 'Account & Profile')),
+                  selected: _feedSection == 'profile',
+                  onSelected: (_) => setState(() => _feedSection = 'profile'),
                 ),
               ],
             ),
@@ -768,7 +877,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(_t('إدارة الأصدقاء والحظر', 'Manage Friends & Blocks'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text(_t('إضافة صديق / حظر / إبلاغ للمتحكم', 'Add Friend / Block / Report'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _friendNameCtrl,
@@ -804,7 +913,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                     (r) => ListTile(
                       dense: true,
                       title: Text('${r['target_name']} • ${r['target_phone']}'),
-                      subtitle: Text('${_t("الحالة", "Status")}: ${r['relation_status']}'),
+                      subtitle: Text('${r['relation_status']}'),
                       trailing: TextButton(
                         onPressed: () => _reportToController('${r['target_name']} (${r['target_phone']})'),
                         child: Text(_t('إبلاغ', 'Report'), style: const TextStyle(color: Colors.red)),
@@ -822,13 +931,12 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_t('صندوق بلاغات المتحكم بالتطبيق', 'Controller Reports Inbox'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
-                    const SizedBox(height: 6),
+                    Text(_t('بلاغات المتحكم بالتطبيق', 'Controller Reports'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
                     ..._adminReports.map(
                       (rep) => ListTile(
                         dense: true,
-                        title: Text('${_t("ضد", "Target")}: ${rep['reported_target']}'),
-                        subtitle: Text('${rep['reason']} • ${_t("من", "By")}: ${rep['reporter_phone']}'),
+                        title: Text('${rep['reported_target']}'),
+                        subtitle: Text('${rep['reason']} • ${rep['reporter_phone']}'),
                       ),
                     ),
                   ],
@@ -849,30 +957,76 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
               ),
             ),
           ),
-        ] else if (_feedSection == 'settings') ...[
+        ] else if (_feedSection == 'profile') ...[
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(_t('الإعدادات والباركود الفريد للحساب', 'Settings & Unique Account QR/Code'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                  const SizedBox(height: 8),
-                  Text('${_t("الاسم", "Name")}: $_userName'),
-                  Text('${_t("الهاتف", "Phone")}: $_userPhone'),
+                  Text(_t('الملف الشخصي والباركود الفريد', 'Profile & Unique QR Code'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  const SizedBox(height: 6),
+                  Text('${_t("الاسم", "Name")}: $_userName • ${_t("الهاتف", "Phone")}: $_userPhone'),
                   SelectableText('${_t("الباركود الفريد", "Unique Code")}: $_uniqueQrCode', style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
                   SelectableText('${_t("الحساب البنكي", "Bank Account")}: $_bankAccount'),
                   const SizedBox(height: 8),
+                  TextField(
+                    controller: _bioCtrl,
+                    decoration: InputDecoration(labelText: _t('النبذة التعريفية', 'Bio'), border: const OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _regBankCtrl,
+                    decoration: InputDecoration(labelText: _t('تحديث رقم الحساب البنكي', 'Update bank account'), border: const OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _regPinCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: _t('تحديث رمز PIN (4 أرقام)', 'Update PIN (4 digits)'), border: const OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 8),
                   ElevatedButton(
-                    onPressed: () => setState(() => _lang = _isAr ? 'en' : 'ar'),
-                    child: Text(_t('تبديل اللغة إلى English', 'Switch Language to Arabic')),
+                    style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                    onPressed: _saveProfileSettings,
+                    child: Text(_t('حفظ الملف الشخصي', 'Save Profile')),
+                  ),
+                  const Divider(height: 20),
+                  Text(_t('إنشاء حساب جديد أو التبديل لحساب آخر', 'Create or Switch Account'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _regNameCtrl,
+                    decoration: InputDecoration(labelText: _t('الاسم الكامل', 'Full Name'), border: const OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _regPhoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(labelText: _t('رقم الهاتف', 'Phone Number'), border: const OutlineInputBorder(), isDense: true),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: _accountRole,
+                    decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                    items: [
+                      DropdownMenuItem(value: 'member', child: Text(_t('حساب مستخدم', 'Member'))),
+                      DropdownMenuItem(value: 'captain', child: Text(_t('حساب كابتن / سائق', 'Captain / Driver'))),
+                      DropdownMenuItem(value: 'org', child: Text(_t('حساب جهة / باص', 'Organization / Bus'))),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _accountRole = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: _createOrSwitchAccount,
+                    child: Text(_t('تفعيل الحساب وتوليد باركود فريد', 'Activate Account & Generate Unique Code')),
                   ),
                 ],
               ),
             ),
           ),
         ] else ...[
-          // صندوق النشر أعلى الموجز مثل فيسبوك
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -887,7 +1041,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                         child: TextField(
                           controller: _postCtrl,
                           decoration: InputDecoration(
-                            hintText: _t('بماذا تفكر يا هاني؟', "What's on your mind, Hany?"),
+                            hintText: _t('بماذا تفكر يا هاني؟', "What's on your mind?"),
                             filled: true,
                             fillColor: const Color(0xFFF0F2F5),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
@@ -920,7 +1074,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                         child: TextField(
                           controller: _postMediaCtrl,
                           decoration: InputDecoration(
-                            hintText: _t('رابط فيديو أو صورة (اختياري)', 'Video/photo URL (optional)'),
+                            hintText: _t('رابط فيديو أو صورة (اختياري)', 'Media URL (optional)'),
                             border: const OutlineInputBorder(),
                             isDense: true,
                           ),
@@ -931,7 +1085,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                   const SizedBox(height: 8),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
-                    onPressed: _createPost,
+                    onPressed: _publishPost,
                     child: Text(_t('نشر', 'Post')),
                   ),
                 ],
@@ -939,7 +1093,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             ),
           ),
           const SizedBox(height: 6),
-          ...filteredPosts.map((p) {
+          ...posts.map((p) {
             final id = p['id']?.toString() ?? p.hashCode.toString();
             final authorName = p['author_name']?.toString() ?? _userName;
             final authorPhone = p['author_phone']?.toString() ?? _userPhone;
@@ -969,10 +1123,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                           ),
                         ),
                         PopupMenuButton<String>(
-                          onSelected: (action) {
-                            if (action == 'friend') _setRelation(authorName, authorPhone, 'friend');
-                            if (action == 'block') _setRelation(authorName, authorPhone, 'blocked');
-                            if (action == 'report') _reportToController('$authorName ($authorPhone)');
+                          onSelected: (act) {
+                            if (act == 'friend') _setRelation(authorName, authorPhone, 'friend');
+                            if (act == 'block') _setRelation(authorName, authorPhone, 'blocked');
+                            if (act == 'report') _reportToController('$authorName ($authorPhone)');
                           },
                           itemBuilder: (_) => [
                             PopupMenuItem(value: 'friend', child: Text(_t('إضافة صديق', 'Add Friend'))),
@@ -995,13 +1149,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(color: const Color(0xFFF0F2F5), borderRadius: BorderRadius.circular(10)),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.play_circle_fill, color: _fbBlue, size: 28),
-                              const SizedBox(width: 8),
-                              Expanded(child: SelectableText(mediaUrl, style: const TextStyle(fontSize: 12))),
-                            ],
-                          ),
+                          child: SelectableText(mediaUrl, style: const TextStyle(fontSize: 12)),
                         ),
                     ],
                     const Divider(height: 16),
@@ -1061,7 +1209,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('شات شخصي أو جروب سريع', 'Direct Chat or Group Chat'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text(_t('محادثات فورية (شخصي / جروب)', 'Instant Chat (Direct / Group)'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -1070,7 +1218,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                         value: _roomType,
                         decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                         items: [
-                          DropdownMenuItem(value: 'direct', child: Text(_t('شات شخصي', 'Direct'))),
+                          DropdownMenuItem(value: 'direct', child: Text(_t('شخصي', 'Direct'))),
                           DropdownMenuItem(value: 'group', child: Text(_t('جروب', 'Group'))),
                         ],
                         onChanged: (v) {
@@ -1083,11 +1231,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                       flex: 2,
                       child: TextField(
                         controller: _roomTitleCtrl,
-                        decoration: InputDecoration(
-                          labelText: _t('اسم الشخص أو الجروب', 'Person or group name'),
-                          border: const OutlineInputBorder(),
-                          isDense: true,
-                        ),
+                        decoration: InputDecoration(labelText: _t('اسم الشات أو الجروب', 'Chat or group name'), border: const OutlineInputBorder(), isDense: true),
                       ),
                     ),
                   ],
@@ -1098,18 +1242,14 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                     Expanded(
                       child: TextField(
                         controller: _roomMembersCtrl,
-                        decoration: InputDecoration(
-                          labelText: _t('أرقام الأعضاء (اختياري)', 'Members phones (optional)'),
-                          border: const OutlineInputBorder(),
-                          isDense: true,
-                        ),
+                        decoration: InputDecoration(labelText: _t('أرقام الأعضاء (اختياري)', 'Member phones (optional)'), border: const OutlineInputBorder(), isDense: true),
                       ),
                     ),
                     const SizedBox(width: 8),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                      onPressed: _createChatRoom,
-                      child: Text(_t('بدء', 'Start')),
+                      onPressed: _createRoom,
+                      child: Text(_t('إنشاء', 'Create')),
                     ),
                   ],
                 ),
@@ -1119,17 +1259,16 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: _rooms.map((rm) {
-                        final rId = rm['id']?.toString();
-                        final selected = rId == _activeRoomId;
+                        final id = rm['id']?.toString();
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ChoiceChip(
                             label: Text('${rm['title']} (${rm['room_type']})'),
-                            selected: selected,
+                            selected: id == _activeRoomId,
                             onSelected: (_) {
-                              if (rId != null) {
-                                setState(() => _activeRoomId = rId);
-                                _loadMessages(rId);
+                              if (id != null) {
+                                setState(() => _activeRoomId = id);
+                                _loadMessages(id);
                               }
                             },
                           ),
@@ -1146,29 +1285,20 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             itemCount: _messages.length,
-            itemBuilder: (_, idx) {
-              final m = _messages[idx];
-              final isMe = m['sender_phone']?.toString() == _userPhone;
+            itemBuilder: (_, i) {
+              final m = _messages[i];
+              final mine = m['sender_phone']?.toString() == _userPhone;
               return Align(
-                alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
                   margin: const EdgeInsets.symmetric(vertical: 4),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isMe ? _green : Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+                  decoration: BoxDecoration(color: mine ? _green : Colors.white, borderRadius: BorderRadius.circular(12)),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        m['sender_name']?.toString() ?? '',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isMe ? Colors.white70 : Colors.grey),
-                      ),
-                      Text(
-                        m['body']?.toString() ?? '',
-                        style: TextStyle(color: isMe ? Colors.white : Colors.black87),
-                      ),
+                      Text(m['sender_name']?.toString() ?? '', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: mine ? Colors.white70 : Colors.grey)),
+                      Text(m['body']?.toString() ?? '', style: TextStyle(color: mine ? Colors.white : Colors.black87)),
                     ],
                   ),
                 ),
@@ -1185,7 +1315,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 child: TextField(
                   controller: _chatMsgCtrl,
                   decoration: InputDecoration(
-                    hintText: _t('اكتب رسالة سريعة...', 'Type a fast message...'),
+                    hintText: _t('اكتب رسالتك...', 'Write a message...'),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
                     isDense: true,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1195,10 +1325,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
               const SizedBox(width: 8),
               CircleAvatar(
                 backgroundColor: _green,
-                child: IconButton(
-                  icon: const Icon(Icons.send, color: Colors.white, size: 18),
-                  onPressed: _sendMessage,
-                ),
+                child: IconButton(icon: const Icon(Icons.send, color: Colors.white, size: 18), onPressed: _sendChatMessage),
               ),
             ],
           ),
@@ -1207,18 +1334,15 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
     );
   }
 
-  Widget _buildWalletAndServicesTab() {
-    final visibleVenues = <dynamic>[];
+  Widget _buildServicesTab() {
+    final venues = <dynamic>[];
     for (final v in _venues) {
-      if (_venueCatFilter == 'all' || v['category'] == _venueCatFilter) {
-        visibleVenues.add(v);
-      }
+      if (_venueCatFilter == 'all' || v['category'] == _venueCatFilter) venues.add(v);
     }
 
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        // بطاقة الباركود الفريد والرصيد والتحويل الفوري
         Card(
           color: _green,
           child: Padding(
@@ -1226,10 +1350,10 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_t('الرصيد والباركود الفريد للحساب', 'Balance & Unique Account QR/Code'), style: const TextStyle(color: Colors.white70)),
+                Text(_t('المحفظة والباركود الفريد', 'Wallet & Unique QR Code'), style: const TextStyle(color: Colors.white70)),
                 Text('${_balance.toStringAsFixed(2)} ${_t("ج.م", "EGP")}', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
-                SelectableText('${_t("باركود الحساب", "Account QR")}: $_uniqueQrCode', style: const TextStyle(color: Colors.white, fontSize: 12)),
-                SelectableText('${_t("رقم الحساب البنكي", "Bank Account")}: $_bankAccount', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                SelectableText('${_t("الباركود الفريد", "Unique Code")}: $_uniqueQrCode', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                SelectableText('${_t("الحساب البنكي", "Bank Account")}: $_bankAccount', style: const TextStyle(color: Colors.white70, fontSize: 12)),
               ],
             ),
           ),
@@ -1241,15 +1365,15 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('تحويل أموال فوري (باركود / رقم هاتف / حساب بنكي)', 'Instant Transfer (QR / Phone / Bank Account)'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text(_t('تحويل أموال فوري (باركود / هاتف / حساب بنكي)', 'Instant Transfer (QR / Phone / Bank)'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _transferMode,
                   decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                   items: [
-                    DropdownMenuItem(value: 'qr', child: Text(_t('باركود الحساب / مسح فوري (اختياري)', 'Account QR / Instant Scan (Optional)'))),
+                    DropdownMenuItem(value: 'qr', child: Text(_t('باركود الحساب / مسح فوري (اختياري)', 'Account QR / Scan (Optional)'))),
                     DropdownMenuItem(value: 'phone', child: Text(_t('رقم الهاتف', 'Phone Number'))),
-                    DropdownMenuItem(value: 'bank', child: Text(_t('رقم الحساب البنكي', 'Bank Account Number'))),
+                    DropdownMenuItem(value: 'bank', child: Text(_t('رقم الحساب البنكي', 'Bank Account'))),
                   ],
                   onChanged: (v) {
                     if (v != null) setState(() => _transferMode = v);
@@ -1257,11 +1381,11 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 ),
                 const SizedBox(height: 8),
                 TextField(
-                  controller: _scanOrTargetCtrl,
+                  controller: _transferTargetCtrl,
                   decoration: InputDecoration(
                     labelText: _transferMode == 'qr'
-                        ? _t('ألصق أو أدخل باركود الحساب للوصول أو التحويل', 'Paste/enter account QR code to locate or transfer')
-                        : (_transferMode == 'phone' ? _t('رقم هاتف المستلم', 'Recipient phone') : _t('رقم الحساب البنكي للمستلم', 'Recipient bank account')),
+                        ? _t('باركود الحساب للوصول أو التحويل الفوري', 'Account QR code to locate or transfer')
+                        : (_transferMode == 'phone' ? _t('رقم هاتف المستلم', 'Recipient phone') : _t('رقم الحساب البنكي', 'Bank account')),
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -1270,13 +1394,13 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 TextField(
                   controller: _transferAmtCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: _t('المبلغ بالجنيه', 'Amount in EGP'), border: const OutlineInputBorder(), isDense: true),
+                  decoration: InputDecoration(labelText: _t('المبلغ', 'Amount'), border: const OutlineInputBorder(), isDense: true),
                 ),
                 const SizedBox(height: 8),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                  onPressed: _sendInstantTransfer,
-                  child: Text(_t('تحويل فوري الآن', 'Transfer Now')),
+                  onPressed: _executeTransfer,
+                  child: Text(_t('تحويل فوري', 'Transfer Now')),
                 ),
                 if (_transactions.isNotEmpty) ...[
                   const Divider(height: 16),
@@ -1287,7 +1411,6 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           ),
         ),
         const SizedBox(height: 10),
-        // قسم «اطلب مشوار»
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -1300,8 +1423,8 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                   value: _rideType,
                   decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                   items: [
-                    DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتسيكل (تسعير قريب من أوبر)', 'Motorcycle (Uber-like fare)'))),
-                    DropdownMenuItem(value: 'car', child: Text(_t('ملاكي (تسعير قريب من أوبر)', 'Car (Uber-like fare)'))),
+                    DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتسيكل (تسعير قريب من أوبر)', 'Motorcycle (Uber-style)'))),
+                    DropdownMenuItem(value: 'car', child: Text(_t('ملاكي (تسعير قريب من أوبر)', 'Car (Uber-style)'))),
                     DropdownMenuItem(value: 'quarter_truck', child: Text(_t('ربع نقل (بالاتفاق)', 'Quarter Truck (By Agreement)'))),
                     DropdownMenuItem(value: 'jumbo', child: Text(_t('جامبو (بالاتفاق)', 'Jumbo Truck (By Agreement)'))),
                   ],
@@ -1325,7 +1448,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                     controller: _kmCtrl,
                     keyboardType: TextInputType.number,
                     onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(labelText: _t('المسافة التقريبية (كم)', 'Distance (km)'), border: const OutlineInputBorder(), isDense: true),
+                    decoration: InputDecoration(labelText: _t('المسافة (كم)', 'Distance (km)'), border: const OutlineInputBorder(), isDense: true),
                   )
                 else
                   TextField(
@@ -1335,30 +1458,47 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                     decoration: InputDecoration(labelText: _t('السعر المتفق عليه (ج.م)', 'Agreed price (EGP)'), border: const OutlineInputBorder(), isDense: true),
                   ),
                 const SizedBox(height: 8),
-                Text(_rideFareSummary(), style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
+                Text(_estimateTripPrice(), style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
                 const SizedBox(height: 8),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                  onPressed: _orderTrip,
-                  child: Text(_t('تأكيد طلب المشوار', 'Confirm Ride Request')),
+                  onPressed: _createRideOrder,
+                  child: Text(_t('تأكيد طلب المشوار', 'Confirm Ride')),
                 ),
                 if (_rides.isNotEmpty) ...[
                   const Divider(height: 16),
-                  ..._rides.take(4).map((r) => Text('• ${r['ride_type']}: ${r['pickup_location']} -> ${r['dropoff_location']} (${r['status']})')),
+                  ..._rides.take(5).map((r) {
+                    final st = r['status']?.toString() ?? '';
+                    return ListTile(
+                      dense: true,
+                      title: Text('${r['ride_type']}: ${r['pickup_location']} -> ${r['dropoff_location']}'),
+                      subtitle: Text(st),
+                      trailing: st.startsWith('searching')
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TextButton(onPressed: () => _changeRideStatus(r, 'accepted'), child: Text(_t('قبول', 'Accept'))),
+                                TextButton(onPressed: () => _changeRideStatus(r, 'cancelled'), child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red))),
+                              ],
+                            )
+                          : (st == 'accepted'
+                              ? TextButton(onPressed: () => _changeRideStatus(r, 'completed'), child: Text(_t('إنهاء', 'Complete')))
+                              : null),
+                    );
+                  }),
                 ],
               ],
             ),
           ),
         ),
         const SizedBox(height: 10),
-        // قسم حجز الفنادق والمطاعم والكافيهات المنسق
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_t('حجز الفنادق والمطاعم والكافيهات', 'Hotels, Restaurants & Cafes Booking'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green)),
+                Text(_t('حجز الفنادق والمطاعم والكافيهات', 'Hotels, Restaurants & Cafes'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green)),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _venueCatFilter,
@@ -1374,7 +1514,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                   },
                 ),
                 const SizedBox(height: 8),
-                ...visibleVenues.map(
+                ...venues.map(
                   (v) => Card(
                     color: const Color(0xFFF6F8F7),
                     child: ListTile(
@@ -1382,7 +1522,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                       subtitle: Text('${_t(v['offer_ar'].toString(), v['offer_en'].toString())} • ${v['price']} ${_t("ج.م", "EGP")}'),
                       trailing: ElevatedButton(
                         style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
-                        onPressed: () => _bookVenue(v),
+                        onPressed: () => _bookPlace(v),
                         child: Text(_t('احجز', 'Book')),
                       ),
                     ),
@@ -1390,7 +1530,6 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
                 ),
                 if (_bookings.isNotEmpty) ...[
                   const Divider(height: 16),
-                  Text(_t('حجوزاتي المؤكدة:', 'Confirmed Bookings:'), style: const TextStyle(fontWeight: FontWeight.bold)),
                   ..._bookings.take(4).map((b) => Text('• ${b['venue_name']} (${b['booking_date']}) - ${b['status']}')),
                 ],
               ],
@@ -1403,7 +1542,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tabs = [_buildFacebookLikeFeedTab(), _buildChatTab(), _buildWalletAndServicesTab()];
+    final tabs = [_buildFeedTab(), _buildChatTab(), _buildServicesTab()];
     return Directionality(
       textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
@@ -1412,7 +1551,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           backgroundColor: _fbBlue,
           foregroundColor: Colors.white,
           actions: [
-            IconButton(icon: const Icon(Icons.refresh), onPressed: _syncEverything),
+            IconButton(icon: const Icon(Icons.refresh), onPressed: _syncAll),
             TextButton(
               onPressed: () => setState(() => _lang = _isAr ? 'en' : 'ar'),
               child: Text(_isAr ? 'EN' : 'عربي', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -1427,7 +1566,7 @@ class _EgMasrMainScreenState extends State<EgMasrMainScreen> {
           items: [
             BottomNavigationBarItem(icon: const Icon(Icons.home), label: _t('الموجز', 'Feed')),
             BottomNavigationBarItem(icon: const Icon(Icons.chat), label: _t('المحادثات', 'Chat')),
-            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والمشاوير', 'Wallet & Rides')),
+            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Rides')),
           ],
         ),
       ),
