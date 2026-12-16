@@ -162,18 +162,3 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   void initState() {
     super.initState();
     _uniqueQrCode = _generateQrCode(_userPhone);
-    _pinHash = _hashPin('1234');
-    _bioCtrl.text = _userBio;
-    _regBankCtrl.text = _bankAccount;
-    _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
-    _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
-    _notifications.add(_t('مرحباً بك في EG MASR', 'Welcome to EG MASR'));
-    unawaited(_initSession());
-  }
-
-  Future<void> _initSession() async {
-    await _loadLocalPreferences();
-    await _syncTabData(0);
-  }
-
-  Future<void> _syncTabData(int tabIndex) async {
