@@ -208,6 +208,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).toString();
 
+  String _normalizeLookup(String raw) => raw.replaceAll(RegExp(r'\s+'), '').trim();
+
   String _generateQrCode(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     final tail = digits.length >= 6 ? digits.substring(digits.length - 6) : digits;
@@ -218,6 +220,12 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   List<dynamic> _asList(dynamic raw) {
     if (raw is List) return List<dynamic>.from(raw);
     return [];
+  }
+
+  bool _isValidHttpUrl(String? url) {
+    if (url == null || url.trim().isEmpty) return false;
+    final uri = Uri.tryParse(url.trim());
+    return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
   }
 
   void _snack(String msg) {
@@ -309,6 +317,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _syncAll() async {
+    if (_isBusy) return;
     setState(() => _isBusy = true);
     try {
       await Future.wait([
@@ -368,8 +377,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _createOrSwitchAccount() async {
     final name = _regNameCtrl.text.trim();
-    final phone = _regPhoneCtrl.text.trim();
-    final bank = _regBankCtrl.text.trim();
+    final phone = _normalizeLookup(_regPhoneCtrl.text);
+    final bank = _normalizeLookup(_regBankCtrl.text);
     final pin = _regPinCtrl.text.trim();
     if (phone.length < 8) {
       _snack(_t('أدخل رقم هاتف صحيح', 'Enter a valid phone number'));
@@ -386,6 +395,12 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       _balance = 1000.0;
       _spentToday = 0.0;
       _spentMonth = 0.0;
+      _relations.clear();
+      _bookings.clear();
+      _transactions.clear();
+      _regNameCtrl.clear();
+      _regPhoneCtrl.clear();
+      _regPinCtrl.clear();
     });
     await _saveLocalPreferences();
     await _loadWallet();
@@ -400,7 +415,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     setState(() {
       _userBio = _bioCtrl.text.trim().isEmpty ? _userBio : _bioCtrl.text.trim();
       if (_regBankCtrl.text.trim().isNotEmpty) {
-        _bankAccount = _regBankCtrl.text.trim();
+        _bankAccount = _normalizeLookup(_regBankCtrl.text);
       }
       if (_regPinCtrl.text.trim().length >= 4) {
         _pinHash = _hashPin(_regPinCtrl.text.trim());
@@ -471,7 +486,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _executeTransfer() async {
-    final target = _transferTargetCtrl.text.trim();
+    final target = _normalizeLookup(_transferTargetCtrl.text);
     final amt = double.tryParse(_transferAmtCtrl.text.trim()) ?? 0;
     if (target.isEmpty || amt <= 0) {
       _snack(_t('أدخل بيانات المستلم ومبلغاً صحيحاً', 'Enter recipient and valid amount'));
@@ -591,10 +606,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   bool _isBlocked(String phone) {
-    final p = phone.trim();
+    final p = _normalizeLookup(phone);
     if (p.isEmpty) return false;
     for (final r in _relations) {
-      if (r['target_phone']?.toString().trim() == p && r['relation_status']?.toString() == 'blocked') {
+      if (_normalizeLookup(r['target_phone']?.toString() ?? '') == p && r['relation_status']?.toString() == 'blocked') {
         return true;
       }
     }
@@ -602,10 +617,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   bool _isFriend(String phone) {
-    final p = phone.trim();
+    final p = _normalizeLookup(phone);
     if (p.isEmpty) return false;
     for (final r in _relations) {
-      if (r['target_phone']?.toString().trim() == p && r['relation_status']?.toString() == 'friend') {
+      if (_normalizeLookup(r['target_phone']?.toString() ?? '') == p && r['relation_status']?.toString() == 'friend') {
         return true;
       }
     }
@@ -629,7 +644,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _setRelation(String name, String phone, String status) async {
-    final p = phone.trim();
+    final p = _normalizeLookup(phone);
     if (p.isEmpty) {
       _snack(_t('أدخل رقم الهاتف', 'Enter phone number'));
       return;
@@ -650,7 +665,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           .single();
       if (!mounted) return;
       setState(() {
-        _relations.removeWhere((item) => item['target_phone']?.toString() == p);
+        _relations.removeWhere((item) => _normalizeLookup(item['target_phone']?.toString() ?? '') == p);
         _relations.insert(0, row);
         _friendNameCtrl.clear();
         _friendPhoneCtrl.clear();
@@ -662,15 +677,16 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _unblockRelation(String phone) async {
+    final p = _normalizeLookup(phone);
     try {
       await Supabase.instance.client
           .from('friendships')
           .delete()
           .eq('owner_phone', _userPhone)
-          .eq('target_phone', phone);
+          .eq('target_phone', p);
       if (!mounted) return;
       setState(() {
-        _relations.removeWhere((item) => item['target_phone']?.toString() == phone);
+        _relations.removeWhere((item) => _normalizeLookup(item['target_phone']?.toString() ?? '') == p);
       });
       _snack(_t('تم فك الحظر', 'Unblocked'));
     } catch (e) {
@@ -766,7 +782,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   Future<void> _createRoom() async {
     final title = _roomTitleCtrl.text.trim();
-    final members = _roomMembersCtrl.text.trim();
+    final members = _normalizeLookup(_roomMembersCtrl.text);
     if (title.isEmpty) {
       _snack(_t('أدخل اسم الشات أو الجروب', 'Enter room or group name'));
       return;
@@ -1340,6 +1356,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             final saved = _savedIds.contains(id);
             final mediaUrl = p['media_url']?.toString();
             final mediaType = p['media_type']?.toString() ?? 'text';
+            final hasValidUrl = _isValidHttpUrl(mediaUrl);
 
             return Card(
               margin: const EdgeInsets.only(bottom: 10),
@@ -1379,7 +1396,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     Text(p['content']?.toString() ?? ''),
                     if (mediaUrl != null && mediaUrl.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      if (mediaType == 'image')
+                      if (mediaType == 'image' && hasValidUrl)
                         ClipRRect(
                           borderRadius: BorderRadius.circular(10),
                           child: Image.network(mediaUrl, height: 190, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Text(mediaUrl)),
@@ -1611,258 +1628,3 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                   decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
                   items: [
                     DropdownMenuItem(value: 'qr', child: Text(_t('باركود الحساب / مسح فوري (اختياري)', 'Account QR / Scan (Optional)'))),
-                    DropdownMenuItem(value: 'phone', child: Text(_t('رقم الهاتف', 'Phone Number'))),
-                    DropdownMenuItem(value: 'bank', child: Text(_t('رقم الحساب البنكي', 'Bank Account'))),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _transferMode = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _transferTargetCtrl,
-                  decoration: InputDecoration(
-                    labelText: _transferMode == 'qr'
-                        ? _t('باركود الحساب للوصول أو التحويل الفوري', 'Account QR code to locate or transfer')
-                        : (_transferMode == 'phone' ? _t('رقم هاتف المستلم', 'Recipient phone') : _t('رقم الحساب البنكي', 'Bank account')),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _transferAmtCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: _t('المبلغ', 'Amount'), border: const OutlineInputBorder(), isDense: true),
-                ),
-                const SizedBox(height: 8),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                  onPressed: _executeTransfer,
-                  child: Text(_t('تحويل فوري', 'Transfer Now')),
-                ),
-                if (_transactions.isNotEmpty) ...[
-                  const Divider(height: 16),
-                  ..._transactions.take(4).map((tx) => Text('• ${tx['type']} | ${tx['amount']} ${_t("ج.م", "EGP")} | ${tx['note'] ?? ""}')),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('اطلب مشوار', 'Order a Ride'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: _rideType,
-                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                  items: [
-                    DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتسيكل (تسعير قريب من أوبر)', 'Motorcycle (Uber-style)'))),
-                    DropdownMenuItem(value: 'car', child: Text(_t('ملاكي (تسعير قريب من أوبر)', 'Car (Uber-style)'))),
-                    DropdownMenuItem(value: 'quarter_truck', child: Text(_t('ربع نقل (بالاتفاق)', 'Quarter Truck (By Agreement)'))),
-                    DropdownMenuItem(value: 'jumbo', child: Text(_t('جامبو (بالاتفاق)', 'Jumbo Truck (By Agreement)'))),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _rideType = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _pickupCtrl,
-                  decoration: InputDecoration(labelText: _t('نقطة الانطلاق', 'Pickup'), border: const OutlineInputBorder(), isDense: true),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _dropoffCtrl,
-                  decoration: InputDecoration(labelText: _t('الوجهة', 'Dropoff'), border: const OutlineInputBorder(), isDense: true),
-                ),
-                const SizedBox(height: 8),
-                if (_rideType == 'motorcycle' || _rideType == 'car')
-                  TextField(
-                    controller: _kmCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(labelText: _t('المسافة (كم)', 'Distance (km)'), border: const OutlineInputBorder(), isDense: true),
-                  )
-                else
-                  TextField(
-                    controller: _agreedPriceCtrl,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(labelText: _t('السعر المتفق عليه (ج.م)', 'Agreed price (EGP)'), border: const OutlineInputBorder(), isDense: true),
-                  ),
-                const SizedBox(height: 8),
-                Text(_estimateTripPrice(), style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
-                const SizedBox(height: 8),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
-                  onPressed: _createRideOrder,
-                  child: Text(_t('تأكيد طلب المشوار', 'Confirm Ride')),
-                ),
-                if (_rides.isNotEmpty) ...[
-                  const Divider(height: 16),
-                  ..._rides.take(5).map((r) {
-                    final st = r['status']?.toString() ?? '';
-                    final isDone = st == 'completed' || st == 'cancelled';
-                    return ListTile(
-                      dense: true,
-                      title: Text('${r['ride_type']}: ${r['pickup_location']} -> ${r['dropoff_location']}'),
-                      subtitle: Text(st),
-                      trailing: isDone
-                          ? null
-                          : (st.startsWith('searching')
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    TextButton(onPressed: () => _changeRideStatus(r, 'accepted'), child: Text(_t('قبول', 'Accept'))),
-                                    TextButton(onPressed: () => _changeRideStatus(r, 'cancelled'), child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red))),
-                                  ],
-                                )
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (st == 'accepted')
-                                      TextButton(onPressed: () => _changeRideStatus(r, 'in_progress'), child: Text(_t('بدء', 'Start'))),
-                                    TextButton(onPressed: () => _changeRideStatus(r, 'completed'), child: Text(_t('إنهاء', 'Complete'))),
-                                  ],
-                                )),
-                    );
-                  }),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('حجز الفنادق والمطاعم والكافيهات', 'Hotels, Restaurants & Cafes'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: _venueCatFilter,
-                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
-                  items: [
-                    DropdownMenuItem(value: 'all', child: Text(_t('الكل', 'All'))),
-                    DropdownMenuItem(value: 'hotel', child: Text(_t('فنادق', 'Hotels'))),
-                    DropdownMenuItem(value: 'restaurant', child: Text(_t('مطاعم', 'Restaurants'))),
-                    DropdownMenuItem(value: 'cafe', child: Text(_t('كافيهات', 'Cafes'))),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setState(() => _venueCatFilter = v);
-                  },
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _bookingDateCtrl,
-                        decoration: InputDecoration(labelText: _t('التاريخ', 'Date'), border: const OutlineInputBorder(), isDense: true),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _bookingGuestsCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('العدد', 'Guests'), border: const OutlineInputBorder(), isDense: true),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _bookingNotesCtrl,
-                  decoration: InputDecoration(labelText: _t('ملاحظات الحجز (اختياري)', 'Booking notes (optional)'), border: const OutlineInputBorder(), isDense: true),
-                ),
-                const SizedBox(height: 8),
-                ...venues.map(
-                  (v) => Card(
-                    color: const Color(0xFFF6F8F7),
-                    child: ListTile(
-                      title: Text(_t(v['name_ar'].toString(), v['name_en'].toString()), style: const TextStyle(fontWeight: FontWeight.bold)),
-                      subtitle: Text('${_t(v['offer_ar'].toString(), v['offer_en'].toString())} • ${v['price']} ${_t("ج.م", "EGP")}'),
-                      trailing: ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
-                        onPressed: () => _bookPlace(v),
-                        child: Text(_t('احجز', 'Book')),
-                      ),
-                    ),
-                  ),
-                ),
-                if (_bookings.isNotEmpty) ...[
-                  const Divider(height: 16),
-                  ..._bookings.take(5).map((b) {
-                    final bId = b['id']?.toString() ?? '';
-                    final statusStr = b['status']?.toString() ?? '';
-                    return ListTile(
-                      dense: true,
-                      title: Text('${b['venue_name']} (${b['booking_date']})'),
-                      subtitle: Text('${_t("العدد", "Guests")}: ${b['guests_count']} • $statusStr'),
-                      trailing: (bId.isNotEmpty && statusStr != 'cancelled')
-                          ? TextButton(
-                              onPressed: () => _updateBookingStatus(bId, 'cancelled'),
-                              child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red)),
-                            )
-                          : null,
-                    );
-                  }),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tabs = [_buildFeedTab(), _buildChatTab(), _buildServicesTab()];
-    return Directionality(
-      textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('EG MASR', style: TextStyle(fontWeight: FontWeight.bold)),
-          backgroundColor: _fbBlue,
-          foregroundColor: Colors.white,
-          actions: [
-            if (_isBusy)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8),
-                child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))),
-              ),
-            IconButton(icon: const Icon(Icons.refresh), onPressed: _syncAll),
-            TextButton(
-              onPressed: () {
-                setState(() => _lang = _isAr ? 'en' : 'ar');
-                _saveLocalPreferences();
-              },
-              child: Text(_isAr ? 'EN' : 'عربي', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-        body: tabs[_tab],
-        bottomNavigationBar: BottomNavigationBar(
-          currentIndex: _tab,
-          selectedItemColor: _fbBlue,
-          onTap: (i) => setState(() => _tab = i),
-          items: [
-            BottomNavigationBarItem(icon: const Icon(Icons.home), label: _t('الموجز', 'Feed')),
-            BottomNavigationBarItem(icon: const Icon(Icons.chat), label: _t('المحادثات', 'Chat')),
-            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Rides')),
-          ],
-        ),
-      ),
-    );
-  }
-}
