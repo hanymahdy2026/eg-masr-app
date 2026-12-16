@@ -302,7 +302,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     } catch (_) {}
   }
 
-  Future<void> _saveLocalPreferences() async {
+ Future<void> _saveLocalPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('egm_lang', _lang);
@@ -314,4 +314,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       await prefs.setDouble('egm_daily_limit', _dailyLimit);
       await prefs.setDouble('egm_monthly_limit', _monthlyLimit);
       await prefs.setString('egm_post_visibility', _postVisibility);
-      await prefs.setBool('egm_allow_non_friend
+      await prefs.setBool('egm_allow_non_friend_msg', _allowNonFriendMessages);
+      await prefs.setBool('egm_notify_tx', _notifyTransfers);
+      await prefs.setBool('egm_notify_chat', _notifyChats);
+      await prefs.setBool('egm_notify_trip', _notifyTrips);
+    } catch (_) {}
+  }
