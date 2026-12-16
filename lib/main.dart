@@ -361,4 +361,574 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             .insert({
               'user_phone': _userPhone,
               'balance': _balance,
-              'account_barcode':
+              'account_barcode': _uniqueQrCode,
+              'unique_qr_code': _uniqueQrCode,
+              'bank_account_no': _bankAccount,
+              'pin_hash': _pinHash,
+            })
+            .select()
+            .single();
+      }
+      final wId = w['id']?.toString();
+      List<dynamic> txs = [];
+      if (wId != null) {
+        final rawTx = await db
+            .from('wallet_transactions')
+            .select()
+            .eq('wallet_id', wId)
+            .order('created_at', ascending: false)
+            .limit(20);
+        txs = _asList(rawTx);
+      }
+      if (!mounted) return;
+      setState(() {
+        _walletId = wId;
+        _balance = double.tryParse(w!['balance'].toString()) ?? _balance;
+        _uniqueQrCode = (w['unique_qr_code'] ?? w['account_barcode'] ?? _uniqueQrCode).toString();
+        _bankAccount = (w['bank_account_no'] ?? _bankAccount).toString();
+        _transactions
+          ..clear()
+          ..addAll(txs);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _createOrSwitchAccount() async {
+    final name = _regNameCtrl.text.trim();
+    final phone = _normalizeLookup(_regPhoneCtrl.text);
+    final bank = _normalizeLookup(_regBankCtrl.text);
+    final pin = _regPinCtrl.text.trim();
+    if (phone.length < 8) {
+      _snack(_t('أدخل رقم هاتف صحيح', 'Enter a valid phone number'));
+      return;
+    }
+    final newQr = _generateQrCode(phone);
+    setState(() {
+      if (name.isNotEmpty) _userName = name;
+      _userPhone = phone;
+      if (bank.isNotEmpty) _bankAccount = bank;
+      if (pin.length >= 4) _pinHash = _hashPin(pin);
+      _uniqueQrCode = newQr;
+      _walletId = null;
+      _balance = 1000.0;
+      _spentToday = 0.0;
+      _spentMonth = 0.0;
+      _relations.clear();
+      _bookings.clear();
+      _transactions.clear();
+      _regNameCtrl.clear();
+      _regPhoneCtrl.clear();
+      _regPinCtrl.clear();
+    });
+    await _saveLocalPreferences();
+    await Future.wait([_loadWallet(), _loadRelations(), _loadBookings()]);
+    _snack('${_t("تم تفعيل الحساب", "Account active")}: $_userName');
+  }
+
+  Future<void> _saveProfileAndSettings() async {
+    final dLim = double.tryParse(_dailyLimCtrl.text.trim());
+    final mLim = double.tryParse(_monthlyLimCtrl.text.trim());
+    setState(() {
+      _userBio = _bioCtrl.text.trim().isEmpty ? _userBio : _bioCtrl.text.trim();
+      if (_regBankCtrl.text.trim().isNotEmpty) {
+        _bankAccount = _normalizeLookup(_regBankCtrl.text);
+      }
+      if (_regPinCtrl.text.trim().length >= 4) {
+        _pinHash = _hashPin(_regPinCtrl.text.trim());
+        _regPinCtrl.clear();
+      }
+      if (dLim != null && dLim > 0) _dailyLimit = dLim;
+      if (mLim != null && mLim > 0) _monthlyLimit = mLim;
+    });
+    _snack(_t('تم حفظ الإعدادات والأمان والخصوصية', 'Settings, security & privacy saved'));
+    unawaited(_saveLocalPreferences());
+    if (_walletId != null) {
+      unawaited(
+        Supabase.instance.client.from('wallets').update({
+          'bank_account_no': _bankAccount,
+          'unique_qr_code': _uniqueQrCode,
+          'pin_hash': _pinHash,
+        }).eq('id', _walletId!),
+      );
+    }
+  }
+
+  Future<bool> _confirmTransferPin(double amount) async {
+    if (_spentToday + amount > _dailyLimit) {
+      _snack(_t('تجاوزت الحد اليومي المحدد', 'Daily spending limit exceeded'));
+      return false;
+    }
+    if (_spentMonth + amount > _monthlyLimit) {
+      _snack(_t('تجاوزت الحد الشهري المحدد', 'Monthly spending limit exceeded'));
+      return false;
+    }
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
+        child: AlertDialog(
+          title: Text(_t('تأكيد العملية (PIN)', 'Confirm Transaction (PIN)')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${_t("المبلغ", "Amount")}: ${amount.toStringAsFixed(2)}${_t("ج.م", "EGP")}'),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ctrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: _t('أدخل رمز PIN', 'Enter PIN'),
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('إلغاء', 'Cancel'))),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, _hashPin(ctrl.text) == _pinHash),
+              child: Text(_t('تأكيد', 'Confirm')),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
+    return ok == true;
+  }
+
+  Future<void> _executeTransfer() async {
+    final target = _normalizeLookup(_transferTargetCtrl.text);
+    final amt = double.tryParse(_transferAmtCtrl.text.trim()) ?? 0;
+    if (target.isEmpty || amt <= 0) {
+      _snack(_t('أدخل بيانات المستلم ومبلغاً صحيحاً', 'Enter recipient and valid amount'));
+      return;
+    }
+    if (amt > _balance) {
+      _snack(_t('الرصيد الحالي غير كافٍ', 'Insufficient balance'));
+      return;
+    }
+    final allowed = await _confirmTransferPin(amt);
+    if (!allowed) {
+      _snack(_t('تم إلغاء العملية أو رمز PIN غير صحيح', 'Cancelled or wrong PIN'));
+      return;
+    }
+
+    final modeLabel = _transferMode == 'qr'
+        ? _t('باركود/مسح فوري', 'QR/Scan')
+        : (_transferMode == 'phone' ? _t('رقم هاتف', 'Phone') : _t('حساب بنكي', 'Bank Account'));
+
+    final newSenderBal = _balance - amt;
+    try {
+      final db = Supabase.instance.client;
+      Map<String, dynamic>? recipientWallet;
+      if (_transferMode == 'qr') {
+        recipientWallet = await db
+            .from('wallets')
+            .select()
+            .or('unique_qr_code.eq.$target,account_barcode.eq.$target')
+            .maybeSingle();
+      } else if (_transferMode == 'phone') {
+        recipientWallet = await db.from('wallets').select().eq('user_phone', target).maybeSingle();
+      } else {
+        recipientWallet = await db.from('wallets').select().eq('bank_account_no', target).maybeSingle();
+      }
+
+      if (_walletId != null) {
+        await db.from('wallets').update({'balance': newSenderBal}).eq('id', _walletId!);
+        final tx = await db
+            .from('wallet_transactions')
+            .insert({
+              'wallet_id': _walletId,
+              'type': 'transfer_out',
+              'amount': amt,
+              'note': '$modeLabel ->$target',
+            })
+            .select()
+            .single();
+        if (mounted) {
+          setState(() {
+            _balance = newSenderBal;
+            _spentToday += amt;
+            _spentMonth += amt;
+            _transactions.insert(0, tx);
+            if (_notifyTransfers) {
+              _notifications.insert(0, '${_t("تحويل", "Transfer")}: $amt ${_t("ج.م", "EGP")} -> $target');
+            }
+          });
+        }
+      }
+
+      if (recipientWallet != null && recipientWallet['id'] != null) {
+        final recId = recipientWallet['id'].toString();
+        final recOldBal = double.tryParse(recipientWallet['balance'].toString()) ?? 0.0;
+        await db.from('wallets').update({'balance': recOldBal + amt}).eq('id', recId);
+        await db.from('wallet_transactions').insert({
+          'wallet_id': recId,
+          'type': 'transfer_in',
+          'amount': amt,
+          'note': '${_t("من", "From")} $_userPhone ($modeLabel)',
+        });
+      }
+
+      _transferTargetCtrl.clear();
+      _snack(_t('تم التحويل اللحظي بنجاح', 'Instant transfer completed'));
+    } catch (e) {
+      _snack('${_t("تعذر إتمام التحويل", "Transfer failed")}: $e');
+    }
+  }
+
+  Future<void> _loadPosts() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('posts')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(30);
+      if (!mounted) return;
+      setState(() {
+        _posts
+          ..clear()
+          ..addAll(_asList(rows));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _publishPost() async {
+    final txt = _postCtrl.text.trim();
+    final media = _postMediaCtrl.text.trim();
+    if (txt.isEmpty && media.isEmpty) {
+      _snack(_t('اكتب منشوراً أو أضف رابط وسائط', 'Write a post or add media URL'));
+      return;
+    }
+    try {
+      final row = await Supabase.instance.client
+          .from('posts')
+          .insert({
+            'author_phone': _userPhone,
+            'author_name': _userName,
+            'media_type': _postType,
+            'content': txt.isEmpty ? _t('منشور وسائط', 'Media post') : txt,
+            'media_url': media.isEmpty ? null : media,
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() {
+        _posts.insert(0, row);
+        _postCtrl.clear();
+        _postMediaCtrl.clear();
+      });
+      _snack(_t('تم النشر', 'Published'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  bool _isBlocked(String phone) {
+    final p = _normalizeLookup(phone);
+    if (p.isEmpty) return false;
+    for (final r in _relations) {
+      if (_normalizeLookup(r['target_phone']?.toString() ?? '') == p &&
+          r['relation_status']?.toString() == 'blocked') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _isFriend(String phone) {
+    final p = _normalizeLookup(phone);
+    if (p.isEmpty) return false;
+    for (final r in _relations) {
+      if (_normalizeLookup(r['target_phone']?.toString() ?? '') == p &&
+          r['relation_status']?.toString() == 'friend') {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _loadRelations() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('friendships')
+          .select()
+          .eq('owner_phone', _userPhone)
+          .order('created_at', ascending: false)
+          .limit(50);
+      if (!mounted) return;
+      setState(() {
+        _relations
+          ..clear()
+          ..addAll(_asList(rows));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _setRelation(String name, String phone, String status) async {
+    final p = _normalizeLookup(phone);
+    if (p.isEmpty) {
+      _snack(_t('أدخل رقم الهاتف', 'Enter phone number'));
+      return;
+    }
+    final n = name.trim().isEmpty ? p : name.trim();
+    try {
+      final db = Supabase.instance.client;
+      await db.from('friendships').delete().eq('owner_phone', _userPhone).eq('target_phone', p);
+      final row = await db
+          .from('friendships')
+          .insert({
+            'owner_phone': _userPhone,
+            'target_phone': p,
+            'target_name': n,
+            'relation_status': status,
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() {
+        _relations.removeWhere((item) => _normalizeLookup(item['target_phone']?.toString() ?? '') == p);
+        _relations.insert(0, row);
+        _friendNameCtrl.clear();
+        _friendPhoneCtrl.clear();
+      });
+      _snack(status == 'friend' ? _t('تمت إضافة الصديق', 'Friend added') : _t('تم الحظر', 'Blocked'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _unblockRelation(String phone) async {
+    final p = _normalizeLookup(phone);
+    try {
+      await Supabase.instance.client
+          .from('friendships')
+          .delete()
+          .eq('owner_phone', _userPhone)
+          .eq('target_phone', p);
+      if (!mounted) return;
+      setState(() {
+        _relations.removeWhere((item) => _normalizeLookup(item['target_phone']?.toString() ?? '') == p);
+      });
+      _snack(_t('تم فك الحظر', 'Unblocked'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _reportToController(String target) async {
+    final reasonCtrl = TextEditingController();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
+        child: AlertDialog(
+          title: Text(_t('إبلاغ إلى متحكم التطبيق', 'Report to Controller')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(target),
+              const SizedBox(height: 8),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: InputDecoration(
+                  labelText: _t('سبب البلاغ', 'Reason'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_t('إلغاء', 'Cancel')),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_t('إرسال', 'Send')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final reasonText = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (confirm != true) return;
+    final reason = reasonText.isEmpty ? _t('بلاغ مخالفة', 'Policy report') : reasonText;
+    try {
+      final row = await Supabase.instance.client
+          .from('admin_reports')
+          .insert({
+            'admin_phone': kAdminControllerPhone,
+            'reporter_phone': _userPhone,
+            'reported_target': target,
+            'reason': reason,
+            'status': 'open',
+          })
+          .select()
+          .single();
+      if (mounted) {
+        setState(() {
+          _adminReports.insert(0, row);
+          _notifications.insert(0, '${_t("بلاغ مرسل للمتحكم", "Report sent")}: $target');
+        });
+      }
+      _snack(_t('تم إرسال البلاغ للمتحكم', 'Report sent to controller'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _loadReports() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('admin_reports')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(30);
+      if (!mounted) return;
+      setState(() {
+        _adminReports
+          ..clear()
+          ..addAll(_asList(rows));
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _loadRooms() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('chat_rooms')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(25);
+      if (!mounted) return;
+      final list = _asList(rows);
+      final chosen = _activeRoomId ?? (list.isNotEmpty ? list.first['id']?.toString() : null);
+      setState(() {
+        _rooms
+          ..clear()
+          ..addAll(list);
+        _activeRoomId = chosen;
+      });
+      if (chosen != null) {
+        _subscribeRoomMessages(chosen);
+        await _loadMessages(chosen);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _createRoom() async {
+    final title = _roomTitleCtrl.text.trim();
+    final members = _normalizeLookup(_roomMembersCtrl.text);
+    if (title.isEmpty) {
+      _snack(_t('أدخل اسم الشات أو الجروب', 'Enter room or group name'));
+      return;
+    }
+    if (!_allowNonFriendMessages && members.isNotEmpty && !_isFriend(members)) {
+      _snack(_t('إعدادات الخصوصية تسمح بالتواصل مع الأصدقاء فقط', 'Privacy settings allow friends only'));
+      return;
+    }
+    try {
+      final row = await Supabase.instance.client
+          .from('chat_rooms')
+          .insert({
+            'room_type': _roomType,
+            'title': title,
+            'members': members.isEmpty ? _userPhone : '$_userPhone,$members',
+          })
+          .select()
+          .single();
+      final id = row['id']?.toString();
+      if (!mounted) return;
+      setState(() {
+        _rooms.insert(0, row);
+        _activeRoomId = id;
+        _roomTitleCtrl.clear();
+        _roomMembersCtrl.clear();
+      });
+      if (id != null) {
+        _subscribeRoomMessages(id);
+        await _loadMessages(id);
+      }
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _loadMessages(String roomId) async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('chat_messages')
+          .select()
+          .eq('room_id', roomId)
+          .order('created_at', ascending: false)
+          .limit(50);
+      if (!mounted) return;
+      final filtered = <dynamic>[];
+      for (final m in _asList(rows).reversed) {
+        final sender = m['sender_phone']?.toString() ?? '';
+        if (!_isBlocked(sender)) filtered.add(m);
+      }
+      setState(() {
+        _messages
+          ..clear()
+          ..addAll(filtered);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _sendChatMessage() async {
+    final text = _chatMsgCtrl.text.trim();
+    final roomId = _activeRoomId;
+    if (roomId == null || text.isEmpty) return;
+
+    final tempMsg = {
+      'id': 'local_${DateTime.now().microsecondsSinceEpoch}',
+      'room_id': roomId,
+      'sender_phone': _userPhone,
+      'sender_name': _userName,
+      'body': text,
+    };
+    _chatMsgCtrl.clear();
+    setState(() {
+      _messages.add(tempMsg);
+      if (_notifyChats) {
+        _notifications.insert(0, '${_t("رسالة مرسلة", "Sent message")}: $text');
+      }
+    });
+
+    try {
+      final row = await Supabase.instance.client
+          .from('chat_messages')
+          .insert({
+            'room_id': roomId,
+            'sender_phone': _userPhone,
+            'sender_name': _userName,
+            'body': text,
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() {
+        final idx = _messages.indexWhere((m) => m['id'] == tempMsg['id']);
+        if (idx != -1) _messages[idx] = row;
+      });
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  String _estimateTripPrice() {
+    if (_rideType == 'quarter_truck' || _rideType == 'jumbo') {
+      final agreed = _agreedPriceCtrl.text.trim();
+      return '${_t("بالاتفاق
