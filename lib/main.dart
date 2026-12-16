@@ -931,4 +931,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   String _estimateTripPrice() {
     if (_rideType == 'quarter_truck' || _rideType == 'jumbo') {
       final agreed = _agreedPriceCtrl.text.trim();
-      return '${_t("بالاتفاق", "By Agreement")}: ${agreed.isEmpty ? "-" : agreed} ${_t("ج.م", "EGP")}';بالاتفاق
+    return '${_t("بالاتفاق", "By Agreement")}: ${agreed.isEmpty ? "-" : agreed} ${_t("ج.م", "EGP")}';
