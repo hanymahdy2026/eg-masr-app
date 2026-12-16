@@ -670,3 +670,64 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
     } catch (_) {}
   }
+
+  Future<void> _setRelation(String name, String phone, String status) async {
+    final p = _normalizeLookup(phone);
+    if (p.isEmpty) {
+      _snack(_t('أدخل رقم الهاتف', 'Enter phone number'));
+      return;
+    }
+    final n = name.trim().isEmpty ? p : name.trim();
+    try {
+      final db = Supabase.instance.client;
+      await db.from('friendships').delete().eq('owner_phone', _userPhone).eq('target_phone', p);
+      final row = await db
+          .from('friendships')
+          .insert({
+            'owner_phone': _userPhone,
+            'target_phone': p,
+            'target_name': n,
+            'relation_status': status,
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() {
+        _relations.removeWhere((item) => _normalizeLookup(item['target_phone']?.toString() ?? '') == p);
+        _relations.insert(0, row);
+        _friendNameCtrl.clear();
+        _friendPhoneCtrl.clear();
+      });
+      _snack(status == 'friend' ? _t('تمت إضافة الصديق', 'Friend added') : _t('تم الحظر', 'Blocked'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _unblockRelation(String phone) async {
+    final p = _normalizeLookup(phone);
+    try {
+      await Supabase.instance.client
+          .from('friendships')
+          .delete()
+          .eq('owner_phone', _userPhone)
+          .eq('target_phone', p);
+      if (!mounted) return;
+      setState(() {
+        _relations.removeWhere((item) => _normalizeLookup(item['target_phone']?.toString() ?? '') == p);
+      });
+      _snack(_t('تم فك الحظر', 'Unblocked'));
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _reportToController(String target) async {
+    final reasonCtrl = TextEditingController();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
+        child: AlertDialog(
+          title: Text(_t('إبلاغ إلى متحكم التطبيق', 'Report to Controller')),
+          content: Column(
