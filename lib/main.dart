@@ -236,35 +236,4 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   String _generateQrCode(String phone) {
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     final tail = digits.length >= 6 ? digits.substring(digits.length - 6) : digits;
-    final rnd = Random.secure().nextInt(899999) + 100000;
-    return 'EGM-$tail-$rnd';
-  }
-
-  List<dynamic> _asList(dynamic raw) {
-    if (raw is List) return List<dynamic>.from(raw);
-    return [];
-  }
-
-  bool _isValidHttpUrl(String? url) {
-    if (url == null || url.trim().isEmpty) return false;
-    final uri = Uri.tryParse(url.trim());
-    return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
-  }
-
-  void _snack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: _fbBlue),
-    );
-  }
-
-  Future<void> _loadLocalPreferences() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedLang = prefs.getString('egm_lang');
-      final savedName = prefs.getString('egm_user_name');
-      final savedPhone = prefs.getString('egm_user_phone');
-      final savedBio = prefs.getString('egm_user_bio');
-      final savedBank = prefs.getString('egm_bank_account');
-      final savedPinHash = prefs.getString('egm_pin_hash');
-      final savedDaily = prefs.
+    final rnd = Random.secure().nextInt(89999
