@@ -125,4 +125,108 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   String _venueCatFilter = 'all';
   final TextEditingController _bookingDateCtrl = TextEditingController(text: '2026-12-22');
-  final TextEditingController _booking
+  final TextEditingController _bookingGuestsCtrl = TextEditingController(text: '2');
+  final TextEditingController _bookingNotesCtrl = TextEditingController();
+  final List<dynamic> _venues = [
+    {
+      'id': 'h1',
+      'category': 'hotel',
+      'name_ar': 'فندق النيل بلازا',
+      'name_en': 'Nile Plaza Hotel',
+      'offer_ar': 'خصم 20% + إفطار مجاني',
+      'offer_en': '20% off + free breakfast',
+      'price': 1200.0,
+    },
+    {
+      'id': 'r1',
+      'category': 'restaurant',
+      'name_ar': 'مطعم ليالي الشرق',
+      'name_en': 'Layali Al Sharq',
+      'offer_ar': 'جلسات عائلية + ضيافة ترحيبية',
+      'offer_en': 'Family seating + welcome hospitality',
+      'price': 550.0,
+    },
+    {
+      'id': 'c1',
+      'category': 'cafe',
+      'name_ar': 'كافيه روف العاشر',
+      'name_en': '10th Roof Cafe',
+      'offer_ar': 'ركن هادئ للعمل + مشروبات مختصة',
+      'offer_en': 'Quiet work corner + specialty drinks',
+      'price': 240.0,
+    },
+  ];
+  final List<dynamic> _bookings = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _uniqueQrCode = _generateQrCode(_userPhone);
+    _pinHash = _hashPin('1234');
+    _bioCtrl.text = _userBio;
+    _regBankCtrl.text = _bankAccount;
+    _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
+    _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
+    _notifications.add(_t('مرحباً بك في EG MASR', 'Welcome to EG MASR'));
+    unawaited(_initSession());
+  }
+
+  Future<void> _initSession() async {
+    await _loadLocalPreferences();
+    await _syncTabData(0);
+  }
+
+  Future<void> _syncTabData(int tabIndex) async {
+    if (_isBusy) return;
+    if (mounted) setState(() => _isBusy = true);
+    try {
+      if (tabIndex == 0) {
+        await Future.wait([
+          _loadPosts(),
+          _loadRelations(),
+          _loadReports(),
+        ]);
+      } else if (tabIndex == 1) {
+        await _loadRooms();
+      } else {
+        await Future.wait([
+          _loadWallet(),
+          _loadRides(),
+          _loadBookings(),
+        ]);
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_messagesChannel?.unsubscribe() ?? Future.value());
+    _regNameCtrl.dispose();
+    _regPhoneCtrl.dispose();
+    _regBankCtrl.dispose();
+    _regPinCtrl.dispose();
+    _bioCtrl.dispose();
+    _dailyLimCtrl.dispose();
+    _monthlyLimCtrl.dispose();
+    _postCtrl.dispose();
+    _postMediaCtrl.dispose();
+    _friendNameCtrl.dispose();
+    _friendPhoneCtrl.dispose();
+    _roomTitleCtrl.dispose();
+    _roomMembersCtrl.dispose();
+    _chatMsgCtrl.dispose();
+    _transferTargetCtrl.dispose();
+    _transferAmtCtrl.dispose();
+    _pickupCtrl.dispose();
+    _dropoffCtrl.dispose();
+    _kmCtrl.dispose();
+    _agreedPriceCtrl.dispose();
+    _bookingDateCtrl.dispose();
+    _bookingGuestsCtrl.dispose();
+    _bookingNotesCtrl.dispose();
+    super.dispose();
+  }
+
+  String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).
