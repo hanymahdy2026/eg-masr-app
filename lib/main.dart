@@ -1237,8 +1237,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           if (_adminReports.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(_t('بلاغات الإدارة', 'Admin Reports'), style: const TextStyle(fontWeight: FontWeight.bold)),
-            ..._adminReports.map((rep) => Card(child: ListTile(title: Text('${rep['title'] ?? rep['id'] ?? ''}'), subtitle: Text('${rep['details'] ?? ''}'))),
-          ],
+          ..._adminReports.map((rep) => Card(child: ListTile(title: Text('${rep['title'] ?? rep['id'] ?? ''}'), subtitle: Text('${rep['details'] ?? ''}'))).toList()),
         ],
       ],
     );
