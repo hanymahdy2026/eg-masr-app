@@ -170,7 +170,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     _notifications.add(_t('مرحباً بك في EG MASR', 'Welcome to EG MASR'));
     unawaited(_initSession());
   }
-  Future<void> _initSession() async {
+Future<void> _initSession() async {
     await _loadLocalPreferences();
     await _syncTabData(0);
   }
@@ -1065,8 +1065,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     } catch (e) {
       _snack('$e');
     }
-  }
-
+  }  
   Widget _buildFeedTab() {
     final posts = <dynamic>[];
     for (final p in _posts) {
@@ -1504,4 +1503,571 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                             ],
                           ),
                         ),
-                        PopupMenuButton
+                        PopupMenuButton<String>(
+                          onSelected: (act) {
+                            if (act == 'friend') _setRelation(authorName, authorPhone, 'friend');
+                            if (act == 'block') _setRelation(authorName, authorPhone, 'blocked');
+                            if (act == 'report') _reportToController('$authorName ($authorPhone)');
+                          },
+                          itemBuilder: (_) => [
+                            PopupMenuItem(value: 'friend', child: Text(_t('إضافة صديق', 'Add Friend'))),
+                            PopupMenuItem(value: 'block', child: Text(_t('حظر', 'Block'))),
+                            PopupMenuItem(value: 'report', child: Text(_t('إبلاغ للمتحكم', 'Report to Admin'))),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(p['content']?.toString() ?? ''),
+                    if (mediaUrl != null && mediaUrl.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      if (mediaType == 'image' && hasValidUrl)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.network(
+                            mediaUrl,
+                            height: 190,
+                            width: double.infinity,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Text(mediaUrl),
+                          ),
+                        )
+                      else
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(color: const Color(0xFFF0F2F5), borderRadius: BorderRadius.circular(10)),
+                          child: SelectableText(mediaUrl, style: const TextStyle(fontSize: 12)),
+                        ),
+                    ],
+                    const Divider(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              if (liked) {
+                                _likedIds.remove(id);
+                              } else {
+                                _likedIds.add(id);
+                              }
+                            });
+                          },
+                          icon: Icon(liked ? Icons.thumb_up : Icons.thumb_up_alt_outlined, color: liked ? _fbBlue : Colors.grey),
+                          label: Text(_t('إعجاب', 'Like')),
+                        ),
+                        TextButton.icon(
+                          onPressed: () {
+                            setState(() {
+                              if (saved) {
+                                _savedIds.remove(id);
+                              } else {
+                                _savedIds.add(id);
+                              }
+                            });
+                          },
+                          icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border, color: saved ? _fbBlue : Colors.grey),
+                          label: Text(_t('حفظ', 'Save')),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => _reportToController('$authorName - ${p["content"]}'),
+                          icon: const Icon(Icons.flag_outlined, color: Colors.red),
+                          label: Text(_t('إبلاغ', 'Report'), style: const TextStyle(color: Colors.red)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildChatTab() {
+    return Column(
+      children: [
+        Card(
+          margin: const EdgeInsets.all(10),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _t('محادثات فورية (شخصي / جروب)', 'Instant Chat (Direct / Group)'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: _roomType,
+                        decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                        items: [
+                          DropdownMenuItem(value: 'direct', child: Text(_t('شخصي', 'Direct'))),
+                          DropdownMenuItem(value: 'group', child: Text(_t('جروب', 'Group'))),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setState(() => _roomType = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: TextField(
+                        controller: _roomTitleCtrl,
+                        decoration: InputDecoration(
+                          labelText: _t('اسم الشات أو الجروب', 'Chat or group name'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _roomMembersCtrl,
+                        decoration: InputDecoration(
+                          labelText: _t('أرقام الأعضاء (اختياري)', 'Member phones (optional)'),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                      onPressed: _createRoom,
+                      child: Text(_t('إنشاء', 'Create')),
+                    ),
+                  ],
+                ),
+                if (_rooms.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: _rooms.map((rm) {
+                        final id = rm['id']?.toString();
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text('${rm['title']} (${rm['room_type']})'),
+                            selected: id == _activeRoomId,
+                            onSelected: (_) {
+                              if (id != null) {
+                                setState(() => _activeRoomId = id);
+                                _subscribeRoomMessages(id);
+                                unawaited(_loadMessages(id));
+                              }
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            cacheExtent: 500,
+            itemCount: _messages.length,
+            itemBuilder: (_, i) {
+              final m = _messages[i];
+              final mine = m['sender_phone']?.toString() == _userPhone;
+              return Align(
+                alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: mine ? _green : Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        m['sender_name']?.toString() ?? '',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: mine ? Colors.white70 : Colors.grey),
+                      ),
+                      Text(m['body']?.toString() ?? '', style: TextStyle(color: mine ? Colors.white : Colors.black87)),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        Container(
+          color: Colors.white,
+          padding: const EdgeInsets.all(8),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _chatMsgCtrl,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _sendChatMessage(),
+                  decoration: InputDecoration(
+                    hintText: _t('اكتب رسالتك...', 'Write a message...'),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              CircleAvatar(
+                backgroundColor: _green,
+                child: IconButton(icon: const Icon(Icons.send, color: Colors.white, size: 18), onPressed: _sendChatMessage),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildServicesTab() {
+    final venues = <dynamic>[];
+    for (final v in _venues) {
+      if (_venueCatFilter == 'all' || v['category'] == _venueCatFilter) venues.add(v);
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      cacheExtent: 600,
+      children: [
+        Card(
+          color: _green,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_t('المحفظة والباركود الفريد', 'Wallet & Unique QR Code'), style: const TextStyle(color: Colors.white70)),
+                Text(
+                  '${_balance.toStringAsFixed(2)} ${_t("ج.م", "EGP")}',
+                  style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                SelectableText(
+                  '${_t("الباركود الفريد", "Unique Code")}: $_uniqueQrCode',
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                ),
+                SelectableText(
+                  '${_t("الحساب البنكي", "Bank Account")}: $_bankAccount',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _t('تحويل أموال فوري (باركود / هاتف / حساب بنكي)', 'Instant Transfer (QR / Phone / Bank)'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _transferMode,
+                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    DropdownMenuItem(value: 'qr', child: Text(_t('باركود الحساب / مسح فوري (اختياري)', 'Account QR / Scan (Optional)'))),
+                    DropdownMenuItem(value: 'phone', child: Text(_t('رقم الهاتف', 'Phone Number'))),
+                    DropdownMenuItem(value: 'bank', child: Text(_t('رقم الحساب البنكي', 'Bank Account'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _transferMode = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _transferTargetCtrl,
+                  decoration: InputDecoration(
+                    labelText: _transferMode == 'qr'
+                        ? _t('باركود الحساب للوصول أو التحويل الفوري', 'Account QR code to locate or transfer')
+                        : (_transferMode == 'phone' ? _t('رقم هاتف المستلم', 'Recipient phone') : _t('رقم الحساب البنكي', 'Bank account')),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _transferAmtCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: _t('المبلغ', 'Amount'), border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                  onPressed: _executeTransfer,
+                  child: Text(_t('تحويل فوري', 'Transfer Now')),
+                ),
+                if (_transactions.isNotEmpty) ...[
+                  const Divider(height: 16),
+                  ..._transactions.take(4).map((tx) => Text('• ${tx['type']} | ${tx['amount']} ${_t("ج.م", "EGP")} | ${tx['note'] ?? ""}')),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_t('اطلب مشوار', 'Order a Ride'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _rideType,
+                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتسيكل (تسعير قريب من أوبر)', 'Motorcycle (Uber-style)'))),
+                    DropdownMenuItem(value: 'car', child: Text(_t('ملاكي (تسعير قريب من أوبر)', 'Car (Uber-style)'))),
+                    DropdownMenuItem(value: 'quarter_truck', child: Text(_t('ربع نقل (بالاتفاق)', 'Quarter Truck (By Agreement)'))),
+                    DropdownMenuItem(value: 'jumbo', child: Text(_t('جامبو (بالاتفاق)', 'Jumbo Truck (By Agreement)'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _rideType = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _pickupCtrl,
+                  decoration: InputDecoration(labelText: _t('نقطة الانطلاق', 'Pickup'), border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _dropoffCtrl,
+                  decoration: InputDecoration(labelText: _t('الوجهة', 'Dropoff'), border: const OutlineInputBorder(), isDense: true),
+                ),
+                const SizedBox(height: 8),
+                if (_rideType == 'motorcycle' || _rideType == 'car')
+                  TextField(
+                    controller: _kmCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(labelText: _t('المسافة (كم)', 'Distance (km)'), border: const OutlineInputBorder(), isDense: true),
+                  )
+                else
+                  TextField(
+                    controller: _agreedPriceCtrl,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: _t('السعر المتفق عليه (ج.م)', 'Agreed price (EGP)'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Text(_estimateTripPrice(), style: const TextStyle(fontWeight: FontWeight.bold, color: _fbBlue)),
+                const SizedBox(height: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+                  onPressed: _createRideOrder,
+                  child: Text(_t('تأكيد طلب المشوار', 'Confirm Ride')),
+                ),
+                if (_rides.isNotEmpty) ...[
+                  const Divider(height: 16),
+                  ..._rides.take(5).map((r) {
+                    final st = r['status']?.toString() ?? '';
+                    final isDone = st == 'completed' || st == 'cancelled';
+                    return ListTile(
+                      dense: true,
+                      title: Text('${r['ride_type']}: ${r['pickup_location']} -> ${r['dropoff_location']}'),
+                      subtitle: Text(st),
+                      trailing: isDone
+                          ? null
+                          : (st.startsWith('searching')
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'accepted'), child: Text(_t('قبول', 'Accept'))),
+                                    TextButton(
+                                      onPressed: () => _changeRideStatus(r, 'cancelled'),
+                                      child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red)),
+                                    ),
+                                  ],
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (st == 'accepted')
+                                      TextButton(onPressed: () => _changeRideStatus(r, 'in_progress'), child: Text(_t('بدء', 'Start'))),
+                                    TextButton(onPressed: () => _changeRideStatus(r, 'completed'), child: Text(_t('إنهاء', 'Complete'))),
+                                  ],
+                                )),
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _t('حجز الفنادق والمطاعم والكافيهات', 'Hotels, Restaurants & Cafes'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _green),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _venueCatFilter,
+                  decoration: const InputDecoration(border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    DropdownMenuItem(value: 'all', child: Text(_t('الكل', 'All'))),
+                    DropdownMenuItem(value: 'hotel', child: Text(_t('فنادق', 'Hotels'))),
+                    DropdownMenuItem(value: 'restaurant', child: Text(_t('مطاعم', 'Restaurants'))),
+                    DropdownMenuItem(value: 'cafe', child: Text(_t('كافيهات', 'Cafes'))),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _venueCatFilter = v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _bookingDateCtrl,
+                        decoration: InputDecoration(labelText: _t('التاريخ', 'Date'), border: const OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _bookingGuestsCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(labelText: _t('العدد', 'Guests'), border: const OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _bookingNotesCtrl,
+                  decoration: InputDecoration(
+                    labelText: _t('ملاحظات الحجز (اختياري)', 'Booking notes (optional)'),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...venues.map(
+                  (v) => Card(
+                    color: const Color(0xFFF6F8F7),
+                    child: ListTile(
+                      title: Text(
+                        _t(v['name_ar'].toString(), v['name_en'].toString()),
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text('${_t(v['offer_ar'].toString(), v['offer_en'].toString())} • ${v['price']} ${_t("ج.م", "EGP")}'),
+                      trailing: ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: _fbBlue, foregroundColor: Colors.white),
+                        onPressed: () => _bookPlace(v),
+                        child: Text(_t('احجز', 'Book')),
+                      ),
+                    ),
+                  ),
+                ),
+                if (_bookings.isNotEmpty) ...[
+                  const Divider(height: 16),
+                  ..._bookings.take(5).map((b) {
+                    final bId = b['id']?.toString() ?? '';
+                    final statusStr = b['status']?.toString() ?? '';
+                    return ListTile(
+                      dense: true,
+                      title: Text('${b['venue_name']} (${b['booking_date']})'),
+                      subtitle: Text('${_t("العدد", "Guests")}: ${b['guests_count']} • $statusStr'),
+                      trailing: (bId.isNotEmpty && statusStr != 'cancelled')
+                          ? TextButton(
+                              onPressed: () => _updateBookingStatus(bId, 'cancelled'),
+                              child: Text(_t('إلغاء', 'Cancel'), style: const TextStyle(color: Colors.red)),
+                            )
+                          : null,
+                    );
+                  }),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = [_buildFeedTab(), _buildChatTab(), _buildServicesTab()];
+    return Directionality(
+      textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('EG MASR', style: TextStyle(fontWeight: FontWeight.bold)),
+          backgroundColor: _fbBlue,
+          foregroundColor: Colors.white,
+          actions: [
+            if (_isBusy)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Center(
+                  child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)),
+                ),
+              ),
+            IconButton(icon: const Icon(Icons.refresh), onPressed: () => unawaited(_syncTabData(_tab))),
+            TextButton(
+              onPressed: () {
+                setState(() => _lang = _isAr ? 'en' : 'ar');
+                unawaited(_saveLocalPreferences());
+              },
+              child: Text(_isAr ? 'EN' : 'عربي', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+        body: tabs[_tab],
+        bottomNavigationBar: BottomNavigationBar(
+          currentIndex: _tab,
+          selectedItemColor: _fbBlue,
+          onTap: (i) {
+            if (_tab == i) return;
+            setState(() => _tab = i);
+            unawaited(_syncTabData(i));
+          },
+          items: [
+            BottomNavigationBarItem(icon: const Icon(Icons.home), label: _t('الموجز', 'Feed')),
+            BottomNavigationBarItem(icon: const Icon(Icons.chat), label: _t('المحادثات', 'Chat')),
+            BottomNavigationBarItem(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Rides')),
+          ],
+        ),
+      ),
+    );
+  }
+}
