@@ -2071,3 +2071,130 @@ Future<void> _initSession() async {
     );
   }
 }
+
+import 'package:flutter_contacts/flutter_contacts.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
+final ImagePicker _imagePicker = ImagePicker();
+
+Future<bool> _ensurePermission(Permission permission) async {
+  final status = await permission.status;
+  if (status.isGranted) return true;
+  final result = await permission.request();
+  if (result.isGranted) return true;
+  if (result.isPermanentlyDenied) {
+    _snack(_t('يرجى تفعيل الصلاحية من إعدادات الهاتف', 'Please enable permission in device settings'));
+    await openAppSettings();
+  }
+  return false;
+}
+
+Future<void> _pickAndUploadMedia({required bool isVideo, bool fromCamera = false}) async {
+  final permOk = fromCamera
+      ? await _ensurePermission(Permission.camera)
+      : await _ensurePermission(isVideo ? Permission.videos : Permission.photos);
+  if (!permOk) return;
+
+  final XFile? file = isVideo
+      ? await _imagePicker.pickVideo(
+          source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+        )
+      : await _imagePicker.pickImage(
+          source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+          imageQuality: 80,
+        );
+  if (file == null) return;
+
+  try {
+    final bytes = await file.readAsBytes();
+    final ext = file.name.contains('.')
+        ? file.name.split('.').last.toLowerCase()
+        : (isVideo ? 'mp4' : 'jpg');
+    final path = 'media/$_userPhone/${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+    await Supabase.instance.client.storage
+        .from('eg_masr_media')
+        .uploadBinary(path, bytes, fileOptions: const FileOptions(upsert: true));
+
+    final publicUrl = Supabase.instance.client.storage
+        .from('eg_masr_media')
+        .getPublicUrl(path);
+
+    if (!mounted) return;
+    setState(() {
+      _postType = isVideo ? 'video' : 'image';
+      _postMediaCtrl.text = publicUrl;
+    });
+    _snack(_t('تم رفع الملف بنجاح', 'Media uploaded successfully'));
+  } catch (e) {
+    _snack('${_t("تعذر رفع الملف", "Upload failed")}: $e');
+  }
+}
+
+Future<String?> _getCurrentCoordinatesText() async {
+  final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+  if (!serviceEnabled) {
+    _snack(_t('يرجى تشغيل خدمة الموقع GPS في الهاتف', 'Please enable GPS location service'));
+    return null;
+  }
+  final permOk = await _ensurePermission(Permission.locationWhenInUse);
+  if (!permOk) return null;
+
+  final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
+  return '${pos.latitude.toStringAsFixed(5)}, ${pos.longitude.toStringAsFixed(5)}';
+}
+
+Future<void> _pickContactIntoFriendFields() async {
+  final permOk = await _ensurePermission(Permission.contacts);
+  if (!permOk) return;
+
+  final contact = await FlutterContacts.openExternalPick();
+  if (contact == null) return;
+
+  final full = await FlutterContacts.getContact(contact.id, withProperties: true);
+  final phone = full?.phones.isNotEmpty == true ? full!.phones.first.number : '';
+  final name = full?.displayName ?? '';
+
+  if (!mounted) return;
+  setState(() {
+    if (name.isNotEmpty) _friendNameCtrl.text = name;
+    if (phone.isNotEmpty) _friendPhoneCtrl.text = phone;
+  });
+}
+Wrap(
+  spacing: 8,
+  runSpacing: 6,
+  children: [
+    OutlinedButton.icon(
+      onPressed: () => unawaited(_pickAndUploadMedia(isVideo: false, fromCamera: false)),
+      icon: const Icon(Icons.photo_library, size: 18),
+      label: Text(_t('صورة من المعرض', 'Gallery Photo')),
+    ),
+    OutlinedButton.icon(
+      onPressed: () => unawaited(_pickAndUploadMedia(isVideo: false, fromCamera: true)),
+      icon: const Icon(Icons.camera_alt, size: 18),
+      label: Text(_t('تصوير كاميرا', 'Camera')),
+    ),
+    OutlinedButton.icon(
+      onPressed: () => unawaited(_pickAndUploadMedia(isVideo: true, fromCamera: false)),
+      icon: const Icon(Icons.video_library, size: 18),
+      label: Text(_t('فيديو', 'Video')),
+    ),
+  ],
+),
+OutlinedButton.icon(
+  onPressed: () => unawaited(_pickContactIntoFriendFields()),
+  icon: const Icon(Icons.contacts, size: 18),
+  label: Text(_t('اختيار من جهات الاتصال', 'Pick from Contacts')),
+),
+TextButton.icon(
+  onPressed: () async {
+    final coords = await _getCurrentCoordinatesText();
+    if (coords != null && mounted) {
+      setState(() => _pickupCtrl.text = coords);
+    }
+  },
+  icon: const Icon(Icons.my_location, size: 18),
+  label: Text(_t('تحديد موقعي GPS', 'Use Current GPS')),
+),
