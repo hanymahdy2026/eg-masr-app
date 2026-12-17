@@ -68,6 +68,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   int _tab = 0;
   String _feedSection = 'feed';
   bool _isBusy = false;
+  bool _isSubmitting = false;
 
   String _userName = 'Hany Mahdy';
   String _userPhone = '01012055498';
@@ -108,6 +109,8 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
 
   final TextEditingController _friendNameCtrl = TextEditingController();
   final TextEditingController _friendPhoneCtrl = TextEditingController();
+  final TextEditingController _reportTitleCtrl = TextEditingController();
+  final TextEditingController _reportDetailsCtrl = TextEditingController();
   final List<dynamic> _relations = [];
   final List<dynamic> _adminReports = [];
 
@@ -123,6 +126,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   final TextEditingController _transferTargetCtrl = TextEditingController();
   final TextEditingController _transferAmtCtrl = TextEditingController(text: '100');
   final TextEditingController _topupAmtCtrl = TextEditingController(text: '250');
+  final TextEditingController _transferPinCtrl = TextEditingController();
   String _transferMode = 'qr';
   final List<dynamic> _transactions = [];
 
@@ -188,12 +192,18 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     super.initState();
     _uniqueQrCode = _generateQrCode(_userPhone);
     _pinHash = _hashPin('1234');
-    _bioCtrl.text = _userBio;
-    _regBankCtrl.text = _bankAccount;
-    _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
-    _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
+    _syncControllersFromState();
     _notifications.add(_t('مرحباً بك في EG MASR', 'Welcome to EG MASR'));
     unawaited(_initSession());
+  }
+
+  void _syncControllersFromState() {
+    _regNameCtrl.text = _userName;
+    _regPhoneCtrl.text = _userPhone;
+    _regBankCtrl.text = _bankAccount;
+    _bioCtrl.text = _userBio;
+    _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
+    _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
   }
 
   Future<void> _initSession() async {
@@ -210,19 +220,20 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _userName = prefs.getString('eg_masr_user_name') ?? _userName;
         _userPhone = prefs.getString('eg_masr_user_phone') ?? _userPhone;
         _userBio = prefs.getString('eg_masr_user_bio') ?? _userBio;
+        _accountRole = prefs.getString('eg_masr_account_role') ?? _accountRole;
         _bankAccount = prefs.getString('eg_masr_bank_account') ?? _bankAccount;
         _dailyLimit = prefs.getDouble('eg_masr_daily_limit') ?? _dailyLimit;
         _monthlyLimit = prefs.getDouble('eg_masr_monthly_limit') ?? _monthlyLimit;
+        _spentToday = prefs.getDouble('eg_masr_spent_today') ?? _spentToday;
+        _spentMonth = prefs.getDouble('eg_masr_spent_month') ?? _spentMonth;
         _postVisibility = prefs.getString('eg_masr_post_visibility') ?? _postVisibility;
         _allowNonFriendMessages = prefs.getBool('eg_masr_allow_non_friend_msg') ?? _allowNonFriendMessages;
         _notifyTransfers = prefs.getBool('eg_masr_notify_transfers') ?? _notifyTransfers;
         _notifyChats = prefs.getBool('eg_masr_notify_chats') ?? _notifyChats;
         _notifyTrips = prefs.getBool('eg_masr_notify_trips') ?? _notifyTrips;
-        _uniqueQrCode = _generateQrCode(_userPhone);
-        _bioCtrl.text = _userBio;
-        _regBankCtrl.text = _bankAccount;
-        _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
-        _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
+        _pinHash = prefs.getString('eg_masr_pin_hash') ?? _pinHash;
+        _uniqueQrCode = prefs.getString('eg_masr_qr_code') ?? _generateQrCode(_userPhone);
+        _syncControllersFromState();
       });
     } catch (_) {}
   }
@@ -234,15 +245,61 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       await prefs.setString('eg_masr_user_name', _userName);
       await prefs.setString('eg_masr_user_phone', _userPhone);
       await prefs.setString('eg_masr_user_bio', _userBio);
+      await prefs.setString('eg_masr_account_role', _accountRole);
       await prefs.setString('eg_masr_bank_account', _bankAccount);
       await prefs.setDouble('eg_masr_daily_limit', _dailyLimit);
       await prefs.setDouble('eg_masr_monthly_limit', _monthlyLimit);
+      await prefs.setDouble('eg_masr_spent_today', _spentToday);
+      await prefs.setDouble('eg_masr_spent_month', _spentMonth);
       await prefs.setString('eg_masr_post_visibility', _postVisibility);
       await prefs.setBool('eg_masr_allow_non_friend_msg', _allowNonFriendMessages);
       await prefs.setBool('eg_masr_notify_transfers', _notifyTransfers);
       await prefs.setBool('eg_masr_notify_chats', _notifyChats);
       await prefs.setBool('eg_masr_notify_trips', _notifyTrips);
+      await prefs.setString('eg_masr_pin_hash', _pinHash);
+      await prefs.setString('eg_masr_qr_code', _uniqueQrCode);
     } catch (_) {}
+  }
+
+  Future<void> _saveAccountAndSecurity() async {
+    final name = _regNameCtrl.text.trim();
+    final phone = _normalizeLookup(_regPhoneCtrl.text);
+    final bio = _bioCtrl.text.trim();
+    final bank = _regBankCtrl.text.trim();
+    final pin = _regPinCtrl.text.trim();
+    final daily = double.tryParse(_dailyLimCtrl.text.trim()) ?? _dailyLimit;
+    final monthly = double.tryParse(_monthlyLimCtrl.text.trim()) ?? _monthlyLimit;
+
+    if (name.isEmpty || phone.length < 8) {
+      _snack(_t('أدخل اسماً ورقم هاتف صحيحاً', 'Enter a valid name and phone number'));
+      return;
+    }
+    if (daily <= 0 || monthly < daily) {
+      _snack(_t('تحقق من حدود التحويل اليومية والشهرية', 'Check daily and monthly limits'));
+      return;
+    }
+    if (pin.isNotEmpty && pin.length < 4) {
+      _snack(_t('الرقم السري يجب أن يكون 4 أرقام أو أكثر', 'PIN must be at least 4 characters'));
+      return;
+    }
+
+    setState(() {
+      _userName = name;
+      _userPhone = phone;
+      if (bio.isNotEmpty) _userBio = bio;
+      if (bank.isNotEmpty) _bankAccount = bank;
+      _dailyLimit = daily;
+      _monthlyLimit = monthly;
+      if (pin.isNotEmpty) _pinHash = _hashPin(pin);
+      if (_normalizeLookup(phone) == _normalizeLookup(kAdminControllerPhone)) {
+        _accountRole = 'admin';
+      }
+      _regPinCtrl.clear();
+    });
+
+    await _saveLocalPreferences();
+    await _loadWallet();
+    _snack(_t('تم حفظ بيانات الحساب والأمان بنجاح', 'Account and security settings saved'));
   }
 
   Future<void> _syncTabData(int tabIndex) async {
@@ -286,12 +343,15 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     _postMediaCtrl.dispose();
     _friendNameCtrl.dispose();
     _friendPhoneCtrl.dispose();
+    _reportTitleCtrl.dispose();
+    _reportDetailsCtrl.dispose();
     _roomTitleCtrl.dispose();
     _roomMembersCtrl.dispose();
     _chatMsgCtrl.dispose();
     _transferTargetCtrl.dispose();
     _transferAmtCtrl.dispose();
     _topupAmtCtrl.dispose();
+    _transferPinCtrl.dispose();
     _pickupCtrl.dispose();
     _dropoffCtrl.dispose();
     _kmCtrl.dispose();
@@ -330,10 +390,13 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
   }
 
-  void _snack(String msg) {
+  void _snack(String msg, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: _fbBlue),
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: isError ? Colors.red.shade700 : _fbBlue,
+      ),
     );
   }
 
@@ -343,13 +406,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     final result = await permission.request();
     if (result.isGranted) return true;
     if (result.isPermanentlyDenied) {
-      _snack(_t('يرجى تفعيل الصلاحية من إعدادات الهاتف', 'Please enable permission in device settings'));
+      _snack(_t('يرجى تفعيل الصلاحية من إعدادات الهاتف', 'Please enable permission in device settings'), isError: true);
       await openAppSettings();
     }
     return false;
   }
 
   Future<void> _pickAndUploadMedia({required bool isVideo, bool fromCamera = false}) async {
+    if (_isSubmitting) return;
     final permOk = fromCamera
         ? await _ensurePermission(Permission.camera)
         : await _ensurePermission(isVideo ? Permission.videos : Permission.photos);
@@ -358,6 +422,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         ? await _imagePicker.pickVideo(source: fromCamera ? ImageSource.camera : ImageSource.gallery)
         : await _imagePicker.pickImage(source: fromCamera ? ImageSource.camera : ImageSource.gallery, imageQuality: 80);
     if (file == null) return;
+    setState(() => _isSubmitting = true);
     try {
       final bytes = await file.readAsBytes();
       final ext = file.name.contains('.') ? file.name.split('.').last.toLowerCase() : (isVideo ? 'mp4' : 'jpg');
@@ -374,14 +439,16 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
       _snack(_t('تم رفع الملف بنجاح', 'Media uploaded successfully'));
     } catch (e) {
-      _snack('${_t("تعذر رفع الملف", "Upload failed")}: $e');
+      _snack('${_t("تعذر رفع الملف", "Upload failed")}: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
   Future<String?> _getCurrentCoordinatesText() async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
-      _snack(_t('يرجى تشغيل خدمة الموقع GPS في الهاتف', 'Please enable GPS location service'));
+      _snack(_t('يرجى تشغيل خدمة الموقع GPS في الهاتف', 'Please enable GPS location service'), isError: true);
       return null;
     }
     final permOk = await _ensurePermission(Permission.locationWhenInUse);
@@ -422,12 +489,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _createPost() async {
+    if (_isSubmitting) return;
     final content = _postCtrl.text.trim();
     final mediaUrl = _postMediaCtrl.text.trim();
     if (content.isEmpty && mediaUrl.isEmpty) {
-      _snack(_t('اكتب منشوراً أو أضف رابط وسائط', 'Write a post or attach media URL'));
+      _snack(_t('اكتب منشوراً أو أضف رابط وسائط', 'Write a post or attach media URL'), isError: true);
       return;
     }
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('posts')
@@ -451,7 +520,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
       _snack(_t('تم النشر', 'Published'));
     } catch (e) {
-      _snack('${_t("تعذر النشر", "Post failed")}: $e');
+      _snack('${_t("تعذر النشر", "Post failed")}: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -472,12 +543,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _addRelation() async {
+    if (_isSubmitting) return;
     final name = _friendNameCtrl.text.trim();
     final phone = _normalizeLookup(_friendPhoneCtrl.text);
     if (phone.isEmpty) {
-      _snack(_t('أدخل رقم الهاتف', 'Enter phone number'));
+      _snack(_t('أدخل رقم الهاتف', 'Enter phone number'), isError: true);
       return;
     }
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('relations')
@@ -497,7 +570,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
       _snack(_t('تمت الإضافة', 'Added'));
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -515,6 +590,40 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
           ..addAll(_asList(rows));
       });
     } catch (_) {}
+  }
+
+  Future<void> _submitAdminReport() async {
+    if (_isSubmitting) return;
+    final title = _reportTitleCtrl.text.trim();
+    final details = _reportDetailsCtrl.text.trim();
+    if (title.isEmpty && details.isEmpty) {
+      _snack(_t('أدخل عنوان البلاغ أو تفاصيله', 'Enter report title or details'), isError: true);
+      return;
+    }
+    setState(() => _isSubmitting = true);
+    try {
+      final row = await Supabase.instance.client
+          .from('admin_reports')
+          .insert({
+            'reporter_phone': _normalizeLookup(_userPhone),
+            'title': title.isEmpty ? _t('بلاغ مستخدم', 'User Report') : title,
+            'details': details,
+            'status': 'open',
+          })
+          .select()
+          .single();
+      if (!mounted) return;
+      setState(() {
+        _adminReports.insert(0, row);
+        _reportTitleCtrl.clear();
+        _reportDetailsCtrl.clear();
+      });
+      _snack(_t('تم إرسال البلاغ للإدارة', 'Report sent to admin'));
+    } catch (e) {
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   Future<void> _loadRooms() async {
@@ -540,11 +649,13 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _createRoom() async {
+    if (_isSubmitting) return;
     final title = _roomTitleCtrl.text.trim();
     if (title.isEmpty) {
-      _snack(_t('أدخل اسم الغرفة أو المحادثة', 'Enter room or chat title'));
+      _snack(_t('أدخل اسم الغرفة أو المحادثة', 'Enter room or chat title'), isError: true);
       return;
     }
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('chat_rooms')
@@ -565,7 +676,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
       await _openRoom('${row['id']}');
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -607,8 +720,10 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _sendChatMessage() async {
+    if (_isSubmitting) return;
     final text = _chatMsgCtrl.text.trim();
     if (text.isEmpty || _activeRoomId == null) return;
+    setState(() => _isSubmitting = true);
     try {
       await Supabase.instance.client.from('chat_messages').insert({
         'room_id': _activeRoomId,
@@ -619,7 +734,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       if (!mounted) return;
       _chatMsgCtrl.clear();
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -672,12 +789,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _topUpWallet() async {
+    if (_isSubmitting) return;
     final amt = double.tryParse(_topupAmtCtrl.text.trim()) ?? 0;
     if (amt <= 0) {
-      _snack(_t('أدخل مبلغ شحن صحيح', 'Enter a valid top-up amount'));
+      _snack(_t('أدخل مبلغ شحن صحيح', 'Enter a valid top-up amount'), isError: true);
       return;
     }
     final newBal = _balance + amt;
+    setState(() => _isSubmitting = true);
     try {
       final db = Supabase.instance.client;
       if (_walletId != null) {
@@ -692,35 +811,48 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       if (!mounted) return;
       setState(() {
         _balance = newBal;
-        _notifications.insert(0, '${_t("شحن محفظة", "Top-up")}: +$amt ${_t("ج.م", "EGP")}');
+        if (_notifyTransfers) {
+          _notifications.insert(0, '${_t("شحن محفظة", "Top-up")}: +$amt ${_t("ج.م", "EGP")}');
+        }
       });
       await _loadWallet();
       _snack(_t('تم شحن المحفظة بنجاح', 'Wallet topped up successfully'));
     } catch (e) {
-      _snack('${_t("تعذر الشحن", "Top-up failed")}: $e');
+      _snack('${_t("تعذر الشحن", "Top-up failed")}: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
   Future<void> _sendTransfer() async {
+    if (_isSubmitting) return;
     final target = _transferTargetCtrl.text.trim();
     final amt = double.tryParse(_transferAmtCtrl.text.trim()) ?? 0;
+    final pin = _transferPinCtrl.text.trim();
+
     if (target.isEmpty || amt <= 0) {
-      _snack(_t('أدخل المستلم والمبلغ الصحيح', 'Enter recipient and valid amount'));
+      _snack(_t('أدخل المستلم والمبلغ الصحيح', 'Enter recipient and valid amount'), isError: true);
+      return;
+    }
+    if (pin.isNotEmpty && _hashPin(pin) != _pinHash) {
+      _snack(_t('الرقم السري غير صحيح', 'Incorrect PIN'), isError: true);
       return;
     }
     if (amt > _balance) {
-      _snack(_t('الرصيد غير كافٍ', 'Insufficient balance'));
+      _snack(_t('الرصيد غير كافٍ', 'Insufficient balance'), isError: true);
       return;
     }
     if (amt > _dailyLimit || (_spentToday + amt) > _dailyLimit) {
-      _snack(_t('تجاوزت الحد اليومي للتحويل', 'Daily transfer limit exceeded'));
+      _snack(_t('تجاوزت الحد اليومي للتحويل', 'Daily transfer limit exceeded'), isError: true);
       return;
     }
     if (amt > _monthlyLimit || (_spentMonth + amt) > _monthlyLimit) {
-      _snack(_t('تجاوزت الحد الشهري للتحويل', 'Monthly transfer limit exceeded'));
+      _snack(_t('تجاوزت الحد الشهري للتحويل', 'Monthly transfer limit exceeded'), isError: true);
       return;
     }
+
     final newBal = _balance - amt;
+    setState(() => _isSubmitting = true);
     try {
       final db = Supabase.instance.client;
       if (_walletId != null) {
@@ -738,12 +870,18 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _spentToday += amt;
         _spentMonth += amt;
         _transferTargetCtrl.clear();
-        _notifications.insert(0, '${_t("تحويل", "Transfer")}: -$amt ${_t("ج.م", "EGP")} ($target)');
+        _transferPinCtrl.clear();
+        if (_notifyTransfers) {
+          _notifications.insert(0, '${_t("تحويل", "Transfer")}: -$amt ${_t("ج.م", "EGP")} ($target)');
+        }
       });
+      await _saveLocalPreferences();
       await _loadWallet();
       _snack(_t('تم إرسال التحويل بنجاح', 'Transfer sent successfully'));
     } catch (e) {
-      _snack('${_t("تعذر التحويل", "Transfer failed")}: $e');
+      _snack('${_t("تعذر التحويل", "Transfer failed")}: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -764,13 +902,15 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _createRide() async {
+    if (_isSubmitting) return;
     final pickup = _pickupCtrl.text.trim();
     final dropoff = _dropoffCtrl.text.trim();
     final price = double.tryParse(_agreedPriceCtrl.text.trim()) ?? 0;
     if (pickup.isEmpty || dropoff.isEmpty || price <= 0) {
-      _snack(_t('أدخل نقطة الانطلاق والوجهة والسعر', 'Enter pickup, dropoff, and price'));
+      _snack(_t('أدخل نقطة الانطلاق والوجهة والسعر', 'Enter pickup, dropoff, and price'), isError: true);
       return;
     }
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('rides')
@@ -790,10 +930,15 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
         _rides.insert(0, row);
         _pickupCtrl.clear();
         _dropoffCtrl.clear();
+        if (_notifyTrips) {
+          _notifications.insert(0, '${_t("طلب مشوار", "Ride")}: $pickup -> $dropoff');
+        }
       });
       _snack(_t('تم تسجيل طلب المشوار', 'Ride request created'));
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -814,13 +959,15 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _trackOrAddBusRoute() async {
+    if (_isSubmitting) return;
     final code = _busCodeCtrl.text.trim();
     final route = _busRouteCtrl.text.trim();
     final stop = _busStopCtrl.text.trim();
     if (code.isEmpty || route.isEmpty) {
-      _snack(_t('أدخل كود الباص وخط السير', 'Enter bus code and route'));
+      _snack(_t('أدخل كود الباص وخط السير', 'Enter bus code and route'), isError: true);
       return;
     }
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('bus_routes')
@@ -838,11 +985,15 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       if (!mounted) return;
       setState(() {
         _busRoutes.insert(0, row);
-        _notifications.insert(0, '${_t("متابعة باص", "Bus tracking")}: $code ($route)');
+        if (_notifyTrips) {
+          _notifications.insert(0, '${_t("متابعة باص", "Bus tracking")}: $code ($route)');
+        }
       });
       _snack(_t('تم تحديث متابعة الباص', 'Bus tracking updated'));
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -863,12 +1014,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _payBill() async {
+    if (_isSubmitting) return;
     final sub = _billSubscriberCtrl.text.trim();
     final amt = double.tryParse(_billAmountCtrl.text.trim()) ?? 0;
     if (sub.isEmpty || amt <= 0) {
-      _snack(_t('أدخل رقم المشترك والمبلغ', 'Enter subscriber number and amount'));
+      _snack(_t('أدخل رقم المشترك والمبلغ', 'Enter subscriber number and amount'), isError: true);
       return;
     }
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('bill_payments')
@@ -888,7 +1041,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
       _snack(_t('تم تسجيل سداد الفاتورة', 'Bill payment recorded'));
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -909,12 +1064,14 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _submitGovRequest() async {
+    if (_isSubmitting) return;
     final ref = _govRefCtrl.text.trim();
     final details = _govDetailsCtrl.text.trim();
     if (ref.isEmpty && details.isEmpty) {
-      _snack(_t('أدخل رقم المرجع أو تفاصيل الطلب', 'Enter reference number or request details'));
+      _snack(_t('أدخل رقم المرجع أو تفاصيل الطلب', 'Enter reference number or request details'), isError: true);
       return;
     }
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('gov_requests')
@@ -935,7 +1092,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
       _snack(_t('تم إرسال الطلب الحكومي', 'Government request submitted'));
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -956,7 +1115,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   }
 
   Future<void> _createBooking(Map<String, dynamic> venue) async {
+    if (_isSubmitting) return;
     final guests = int.tryParse(_bookingGuestsCtrl.text.trim()) ?? 1;
+    setState(() => _isSubmitting = true);
     try {
       final row = await Supabase.instance.client
           .from('bookings')
@@ -979,7 +1140,9 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       });
       _snack(_t('تم تأكيد الحجز', 'Booking confirmed'));
     } catch (e) {
-      _snack('$e');
+      _snack('$e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
@@ -1094,6 +1257,21 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                       labelText: _t('رابط صورة أو فيديو (اختياري)', 'Image or video URL (optional)'),
                       border: const OutlineInputBorder(),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text(_t('الخصوصية:', 'Visibility:')),
+                      const SizedBox(width: 8),
+                      DropdownButton<String>(
+                        value: _postVisibility,
+                        items: [
+                          DropdownMenuItem(value: 'all', child: Text(_t('الكل', 'Public'))),
+                          DropdownMenuItem(value: 'friends', child: Text(_t('الأصدقاء', 'Friends'))),
+                        ],
+                        onChanged: (v) => setState(() => _postVisibility = v ?? 'all'),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -1233,15 +1411,40 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 ),
               )),
         ] else ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(_t('إرسال بلاغ للإدارة', 'Send Admin Report'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _reportTitleCtrl,
+                    decoration: InputDecoration(labelText: _t('عنوان البلاغ', 'Report title'), border: const OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _reportDetailsCtrl,
+                    decoration: InputDecoration(labelText: _t('تفاصيل البلاغ', 'Report details'), border: const OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton.tonal(onPressed: _submitAdminReport, child: Text(_t('إرسال بلاغ', 'Submit Report'))),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           ..._notifications.map((n) => Card(child: ListTile(leading: const Icon(Icons.notifications), title: Text(n)))),
           if (_adminReports.isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(_t('بلاغات الإدارة', 'Admin Reports'), style: const TextStyle(fontWeight: FontWeight.bold)),
-   ..._adminReports.map((rep) => Card(child: ListTile(title: Text('${rep['title'] ?? rep['id'] ?? ''}'), subtitle: Text('${rep['details'] ?? ''}'))).toList()),
-     ],
+            ..._adminReports.map((rep) => Card(child: ListTile(title: Text('${rep['title'] ?? rep['id'] ?? ''}'), subtitle: Text('${rep['details'] ?? ''}'))).toList()),
+          ],
         ],
       ],
     );
+  }
 
   Widget _buildChatTab() {
     return Column(
@@ -1370,6 +1573,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text('QR: $_uniqueQrCode', style: const TextStyle(color: Colors.white)),
+                const SizedBox(height: 4),
+                Text(
+                  '${_t("الحد اليومي", "Daily")}: ${_dailyLimit.toStringAsFixed(0)} | ${_t("الحد الشهري", "Monthly")}: ${_monthlyLimit.toStringAsFixed(0)}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
               ],
             ),
           ),
@@ -1400,6 +1608,13 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 TextField(
                   controller: _transferTargetCtrl,
                   decoration: InputDecoration(labelText: _t('رقم المستلم أو كود QR', 'Recipient phone or QR'), border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _transferPinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: _t('الرقم السري للتأكيد (اختياري)', 'PIN to confirm (optional)'), border: const OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 Row(
@@ -1474,6 +1689,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     FilledButton(onPressed: _createRide, child: Text(_t('طلب مشوار', 'Book Ride'))),
                   ],
                 ),
+                ..._rides.take(3).map((rd) => ListTile(
+                      dense: true,
+                      title: Text('${rd['pickup'] ?? ''} -> ${rd['dropoff'] ?? ''}'),
+                      subtitle: Text('${rd['agreed_price'] ?? ''} ${_t("ج.م", "EGP")} (${rd['status'] ?? ''})'),
+                    )),
                 const Divider(height: 20),
                 TextField(
                   controller: _busCodeCtrl,
@@ -1532,6 +1752,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     FilledButton(onPressed: _payBill, child: Text(_t('سداد', 'Pay'))),
                   ],
                 ),
+                ..._billPayments.take(3).map((bp) => ListTile(
+                      dense: true,
+                      title: Text('${bp['bill_type'] ?? ''} — ${bp['subscriber_code'] ?? ''}'),
+                      trailing: Text('${bp['amount'] ?? ''}'),
+                    )),
                 const Divider(height: 20),
                 TextField(
                   controller: _govRefCtrl,
@@ -1557,6 +1782,11 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                     FilledButton.tonal(onPressed: _submitGovRequest, child: Text(_t('إرسال طلب حكومي', 'Submit Gov Request'))),
                   ],
                 ),
+                ..._govRequests.take(3).map((gr) => ListTile(
+                      dense: true,
+                      title: Text('${gr['service_type'] ?? ''} — ${gr['reference_code'] ?? ''}'),
+                      subtitle: Text('${gr['details'] ?? ''} (${gr['status'] ?? ''})'),
+                    )),
               ],
             ),
           ),
@@ -1608,6 +1838,107 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                         child: Text(_t('احجز', 'Book')),
                       ),
                     )),
+                if (_bookings.isNotEmpty) ...[
+                  const Divider(),
+                  ..._bookings.take(3).map((bk) => ListTile(
+                        dense: true,
+                        title: Text('${bk['venue_name'] ?? ''}'),
+                        subtitle: Text('${bk['booking_date'] ?? ''} — ${_t("الأفراد", "Guests")}: ${bk['guests'] ?? 1}'),
+                      )),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(_t('إعدادات الحساب والأمان والخصوصية', 'Account, Security & Privacy'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _regNameCtrl,
+                  decoration: InputDecoration(labelText: _t('الاسم الكامل', 'Full Name'), border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _regPhoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(labelText: _t('رقم الهاتف', 'Phone Number'), border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _bioCtrl,
+                  decoration: InputDecoration(labelText: _t('النبذة التعريفية', 'Bio'), border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _regBankCtrl,
+                  decoration: InputDecoration(labelText: _t('الحساب البنكي / IBAN', 'Bank Account / IBAN'), border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _dailyLimCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(labelText: _t('الحد اليومي', 'Daily Limit'), border: const OutlineInputBorder()),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _monthlyLimCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(labelText: _t('الحد الشهري', 'Monthly Limit'), border: const OutlineInputBorder()),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _regPinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: _t('تغيير الرقم السري (اتركه فارغاً للإبقاء)', 'New PIN (leave blank to keep)'), border: const OutlineInputBorder()),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_t('السماح برسائل غير الأصدقاء', 'Allow messages from non-friends')),
+                  value: _allowNonFriendMessages,
+                  onChanged: (v) async {
+                    setState(() => _allowNonFriendMessages = v);
+                    await _saveLocalPreferences();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_t('إشعارات التحويلات والمحفظة', 'Transfer & wallet alerts')),
+                  value: _notifyTransfers,
+                  onChanged: (v) async {
+                    setState(() => _notifyTransfers = v);
+                    await _saveLocalPreferences();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(_t('إشعارات المشاوير والباصات', 'Rides & bus alerts')),
+                  value: _notifyTrips,
+                  onChanged: (v) async {
+                    setState(() => _notifyTrips = v);
+                    await _saveLocalPreferences();
+                  },
+                ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: _saveAccountAndSecurity,
+                  icon: const Icon(Icons.save),
+                  label: Text(_t('حفظ إعدادات الحساب والأمان', 'Save Account & Security')),
+                ),
               ],
             ),
           ),
