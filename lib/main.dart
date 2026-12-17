@@ -261,4 +261,176 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
   Future<void> _loadLocalPreferences() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final savedLang = prefs.getString('
+      final savedLang = prefs.getString('egm_lang');
+      final savedName = prefs.getString('egm_user_name');
+      final savedPhone = prefs.getString('egm_user_phone');
+      final savedBio = prefs.getString('egm_user_bio');
+      final savedBank = prefs.getString('egm_bank_account');
+      final savedPinHash = prefs.getString('egm_pin_hash');
+      final savedDaily = prefs.getDouble('egm_daily_limit');
+      final savedMonthly = prefs.getDouble('egm_monthly_limit');
+      final savedVis = prefs.getString('egm_post_visibility');
+      final savedNonFriendMsg = prefs.getBool('egm_allow_non_friend_msg');
+      final savedNotifTx = prefs.getBool('egm_notify_tx');
+      final savedNotifChat = prefs.getBool('egm_notify_chat');
+      final savedNotifTrip = prefs.getBool('egm_notify_trip');
+
+      if (!mounted) return;
+      setState(() {
+        if (savedLang == 'ar' || savedLang == 'en') _lang = savedLang!;
+        if (savedName != null && savedName.isNotEmpty) _userName = savedName;
+        if (savedPhone != null && savedPhone.isNotEmpty) {
+          _userPhone = savedPhone;
+          _uniqueQrCode = _generateQrCode(_userPhone);
+        }
+        if (savedBio != null && savedBio.isNotEmpty) _userBio = savedBio;
+        if (savedBank != null && savedBank.isNotEmpty) _bankAccount = savedBank;
+        if (savedPinHash != null && savedPinHash.isNotEmpty) _pinHash = savedPinHash;
+        if (savedDaily != null && savedDaily > 0) _dailyLimit = savedDaily;
+        if (savedMonthly != null && savedMonthly > 0) _monthlyLimit = savedMonthly;
+        if (savedVis == 'all' || savedVis == 'friends') _postVisibility = savedVis!;
+        if (savedNonFriendMsg != null) _allowNonFriendMessages = savedNonFriendMsg;
+        if (savedNotifTx != null) _notifyTransfers = savedNotifTx;
+        if (savedNotifChat != null) _notifyChats = savedNotifChat;
+        if (savedNotifTrip != null) _notifyTrips = savedNotifTrip;
+
+        _bioCtrl.text = _userBio;
+        _regBankCtrl.text = _bankAccount;
+        _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
+        _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveLocalPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('egm_lang', _lang);
+      await prefs.setString('egm_user_name', _userName);
+      await prefs.setString('egm_user_phone', _userPhone);
+      await prefs.setString('egm_user_bio', _userBio);
+      await prefs.setString('egm_bank_account', _bankAccount);
+      await prefs.setString('egm_pin_hash', _pinHash);
+      await prefs.setDouble('egm_daily_limit', _dailyLimit);
+      await prefs.setDouble('egm_monthly_limit', _monthlyLimit);
+      await prefs.setString('egm_post_visibility', _postVisibility);
+      await prefs.setBool('egm_allow_non_friend_msg', _allowNonFriendMessages);
+      await prefs.setBool('egm_notify_tx', _notifyTransfers);
+      await prefs.setBool('egm_notify_chat', _notifyChats);
+      await prefs.setBool('egm_notify_trip', _notifyTrips);
+    } catch (_) {}
+  }
+
+  void _subscribeRoomMessages(String roomId) {
+    try {
+      unawaited(_messagesChannel?.unsubscribe() ?? Future.value());
+      _messagesChannel = Supabase.instance.client
+          .channel('public:chat_room_$roomId')
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'chat_messages',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'room_id',
+              value: roomId,
+            ),
+            callback: (payload) {
+              if (!mounted) return;
+              final newRow = payload.newRecord;
+              final sender = newRow['sender_phone']?.toString() ?? '';
+              if (_isBlocked(sender)) return;
+              final newId = newRow['id']?.toString();
+              final exists = newId != null && _messages.any((m) => m['id']?.toString() == newId);
+              if (!exists) {
+                setState(() => _messages.add(newRow));
+              }
+            },
+          )
+          .subscribe();
+    } catch (_) {}
+  }
+
+  Future<void> _loadWallet() async {
+    try {
+      final db = Supabase.instance.client;
+      var w = await db.from('wallets').select().eq('user_phone', _userPhone).maybeSingle();
+      if (w == null) {
+        w = await db
+            .from('wallets')
+            .insert({
+              'user_phone': _userPhone,
+              'balance': _balance,
+              'account_barcode': _uniqueQrCode,
+              'unique_qr_code': _uniqueQrCode,
+              'bank_account_no': _bankAccount,
+              'pin_hash': _pinHash,
+            })
+            .select()
+            .single();
+      }
+      final wId = w['id']?.toString();
+      List<dynamic> txs = [];
+      if (wId != null) {
+        final rawTx = await db
+            .from('wallet_transactions')
+            .select()
+            .eq('wallet_id', wId)
+            .order('created_at', ascending: false)
+            .limit(20);
+        txs = _asList(rawTx);
+      }
+      if (!mounted) return;
+      setState(() {
+        _walletId = wId;
+        _balance = double.tryParse(w!['balance'].toString()) ?? _balance;
+        _uniqueQrCode = (w['unique_qr_code'] ?? w['account_barcode'] ?? _uniqueQrCode).toString();
+        _bankAccount = (w['bank_account_no'] ?? _bankAccount).toString();
+        _transactions
+          ..clear()
+          ..addAll(txs);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _createOrSwitchAccount() async {
+    final name = _regNameCtrl.text.trim();
+    final phone = _normalizeLookup(_regPhoneCtrl.text);
+    final bank = _normalizeLookup(_regBankCtrl.text);
+    final pin = _regPinCtrl.text.trim();
+    if (phone.length < 8) {
+      _snack(_t('أدخل رقم هاتف صحيح', 'Enter a valid phone number'));
+      return;
+    }
+    final newQr = _generateQrCode(phone);
+    setState(() {
+      if (name.isNotEmpty) _userName = name;
+      _userPhone = phone;
+      if (bank.isNotEmpty) _bankAccount = bank;
+      if (pin.length >= 4) _pinHash = _hashPin(pin);
+      _uniqueQrCode = newQr;
+      _walletId = null;
+      _balance = 1000.0;
+      _spentToday = 0.0;
+      _spentMonth = 0.0;
+      _relations.clear();
+      _bookings.clear();
+      _transactions.clear();
+      _regNameCtrl.clear();
+      _regPhoneCtrl.clear();
+      _regPinCtrl.clear();
+    });
+    await _saveLocalPreferences();
+    await Future.wait([_loadWallet(), _loadRelations(), _loadBookings()]);
+    _snack('${_t("تم تفعيل الحساب", "Account active")}: $_userName');
+  }
+
+  Future<void> _saveProfileAndSettings() async {
+    final dLim = double.tryParse(_dailyLimCtrl.text.trim());
+    final mLim = double.tryParse(_monthlyLimCtrl.text.trim());
+    setState(() {
+      _userBio = _bioCtrl.text.trim().isEmpty ? _userBio : _bioCtrl.text.trim();
+      if (_regBankCtrl.text.trim().isNotEmpty) {
+        _bankAccount = _normalizeLookup(_regBankCtrl.text);
+      }
+      if (_
