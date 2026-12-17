@@ -424,7 +424,7 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
     } catch (_) {}
   }
 
-  Future<void> _trackOrAddBusRoute() async {
+Future<void> _trackOrAddBusRoute() async {
     final code = _busCodeCtrl.text.trim();
     final route = _busRouteCtrl.text.trim();
     final stop = _busStopCtrl.text.trim();
@@ -454,3 +454,6 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
       _snack(_t('تم تحديث متابعة الباص', 'Bus tracking updated'));
     } catch (e) {
       _snack('$e');
+    }
+  }
+
