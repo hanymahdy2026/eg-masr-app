@@ -146,6 +146,11 @@ class _LoginScreenState extends State<LoginScreen> {
   final _pass = TextEditingController();
   final _name = TextEditingController();
   final _phone = TextEditingController();
+  final _cName = TextEditingController();
+  final _cAddr = TextEditingController();
+  final _cTax = TextEditingController();
+  final _cRep = TextEditingController();
+  bool _company = false;
   bool _signUp = false;
   bool _busy = false;
 
@@ -155,6 +160,10 @@ class _LoginScreenState extends State<LoginScreen> {
     _pass.dispose();
     _name.dispose();
     _phone.dispose();
+    _cName.dispose();
+    _cAddr.dispose();
+    _cTax.dispose();
+    _cRep.dispose();
     super.dispose();
   }
 
@@ -170,13 +179,29 @@ class _LoginScreenState extends State<LoginScreen> {
       snack(context, t('أدخل الاسم ورقم الهاتف', 'Enter name and phone'), err: true);
       return;
     }
+    if (_signUp && _company &&
+        (_cName.text.trim().isEmpty || _cAddr.text.trim().isEmpty || _cTax.text.trim().isEmpty || _cRep.text.trim().isEmpty)) {
+      snack(context, t('أكمل بيانات الشركة كلها', 'Complete all company details'), err: true);
+      return;
+    }
     setState(() => _busy = true);
     try {
       if (_signUp) {
         final res = await sb.auth.signUp(
           email: email,
           password: pass,
-          data: {'name': _name.text.trim(), 'phone': normPhone(_phone.text)},
+          data: {
+            'name': _name.text.trim(),
+            'phone': normPhone(_phone.text),
+            'account_type': _company ? 'company' : 'personal',
+            if (_company) ...{
+              'company_name': _cName.text.trim(),
+              'company_address': _cAddr.text.trim(),
+              'tax_number': _cTax.text.trim(),
+              'representative_name': _cRep.text.trim(),
+              'representative_phone': normPhone(_phone.text),
+            },
+          },
         );
         if (res.session == null && mounted) {
           snack(context, t('تم إنشاء الحساب. أكّد الإيميل ثم سجّل الدخول', 'Account created. Confirm your email then sign in'));
@@ -216,10 +241,29 @@ class _LoginScreenState extends State<LoginScreen> {
                   const Text('EG MASR', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: kBlue)),
                   const SizedBox(height: 24),
                   if (_signUp) ...[
+                    SegmentedButton<bool>(
+                      segments: [
+                        ButtonSegment(value: false, label: Text(t('حساب شخصي', 'Personal')), icon: const Icon(Icons.person)),
+                        ButtonSegment(value: true, label: Text(t('حساب شركة', 'Company')), icon: const Icon(Icons.business)),
+                      ],
+                      selected: {_company},
+                      onSelectionChanged: (v) => setState(() => _company = v.first),
+                    ),
+                    const SizedBox(height: 10),
                     TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم الكامل', 'Full name'), border: const OutlineInputBorder())),
                     const SizedBox(height: 10),
-                    TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم الهاتف', 'Phone number'), border: const OutlineInputBorder())),
+                    TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: _company ? t('رقم هاتف المفوض', 'Representative phone') : t('رقم الهاتف', 'Phone number'), border: const OutlineInputBorder())),
                     const SizedBox(height: 10),
+                    if (_company) ...[
+                      TextField(controller: _cName, decoration: InputDecoration(labelText: t('اسم الشركة', 'Company name'), border: const OutlineInputBorder())),
+                      const SizedBox(height: 10),
+                      TextField(controller: _cAddr, decoration: InputDecoration(labelText: t('عنوان الشركة', 'Company address'), border: const OutlineInputBorder())),
+                      const SizedBox(height: 10),
+                      TextField(controller: _cTax, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم التسجيل الضريبي', 'Tax registration number'), border: const OutlineInputBorder())),
+                      const SizedBox(height: 10),
+                      TextField(controller: _cRep, decoration: InputDecoration(labelText: t('اسم المفوض من الشركة', 'Authorized representative'), border: const OutlineInputBorder())),
+                      const SizedBox(height: 10),
+                    ],
                   ],
                   TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: t('الإيميل', 'Email'), border: const OutlineInputBorder())),
                   const SizedBox(height: 10),
@@ -341,7 +385,7 @@ class _FeedTabState extends State<FeedTab> {
     try {
       final rows = await sb
           .from('posts')
-          .select('*, profiles(name), post_likes(count)')
+          .select('*, profiles!posts_author_id_fkey(name), post_likes(count)')
           .order('created_at', ascending: false)
           .limit(30);
       final likes = await sb.from('post_likes').select('post_id').eq('user_id', sb.auth.currentUser!.id);
@@ -667,6 +711,9 @@ class ServicesTab extends StatefulWidget {
 
 class _ServicesTabState extends State<ServicesTab> {
   double? _balance;
+  bool _isAdmin = false;
+  String? _companyStatus;
+  String? _companyName;
 
   @override
   void initState() {
@@ -678,6 +725,18 @@ class _ServicesTabState extends State<ServicesTab> {
     try {
       final w = await sb.from('wallets').select('balance').maybeSingle();
       if (mounted) setState(() => _balance = (w?['balance'] as num?)?.toDouble());
+    } catch (_) {}
+    try {
+      final uid = sb.auth.currentUser!.id;
+      final p = await sb.from('profiles').select('role').eq('id', uid).maybeSingle();
+      final c = await sb.from('companies').select('company_name,status').eq('owner_id', uid).maybeSingle();
+      if (mounted) {
+        setState(() {
+          _isAdmin = p?['role'] == 'admin';
+          _companyStatus = c?['status'] as String?;
+          _companyName = c?['company_name'] as String?;
+        });
+      }
     } catch (_) {}
   }
 
@@ -691,14 +750,29 @@ class _ServicesTabState extends State<ServicesTab> {
     final tiles = <_Tile>[
       _Tile(Icons.account_balance_wallet, t('المحفظة', 'Wallet'), () => _open(const WalletScreen())),
       _Tile(Icons.local_taxi, t('مشاوير', 'Rides'), () => _open(const RidesScreen())),
-      _Tile(Icons.directions_bus, t('متابعة الباص', 'Bus'), () => _open(const BusScreen())),
       _Tile(Icons.receipt_long, t('الفواتير', 'Bills'), () => _open(const BillsScreen())),
       _Tile(Icons.account_balance, t('خدمات حكومية', 'Government'), () => _open(const GovScreen())),
       _Tile(Icons.hotel, t('حجوزات', 'Bookings'), () => _open(const BookingsScreen())),
     ];
+    if (_companyStatus == 'approved') {
+      tiles.add(_Tile(Icons.directions_bus, t('متابعة الباص', 'Bus'), () => _open(const BusScreen())));
+    }
+    if (_isAdmin) {
+      tiles.add(_Tile(Icons.admin_panel_settings, t('طلبات الشركات', 'Company requests'), () => _open(const AdminCompaniesScreen())));
+    }
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        if (_companyStatus == 'pending' || _companyStatus == 'rejected')
+          Card(
+            color: _companyStatus == 'pending' ? Colors.amber.shade100 : Colors.red.shade100,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(_companyStatus == 'pending'
+                  ? t('طلب تسجيل شركة ${_companyName ?? ''} قيد المراجعة. ستظهر خدمات الشركات بعد الموافقة.', 'Your company request is under review. Company services appear after approval.')
+                  : t('تم رفض طلب تسجيل الشركة. تواصل مع الإدارة.', 'Your company request was rejected. Contact the admin.')),
+            ),
+          ),
         Card(
           color: kGreen,
           child: Padding(
@@ -1057,12 +1131,14 @@ class RidesScreen extends StatelessWidget {
         titleAr: 'المشاوير',
         titleEn: 'Rides',
         table: 'rides',
-        noteAr: 'تجريبي: الطلب يُسجَّل فقط، ولا يوجد سائقون أو مطابقة بعد.',
+        noteAr: 'تجريبي: الطلب يُسجَّل فقط والسعر بالاتفاق، ولا يوجد سائقون أو مطابقة بعد.',
         noteEn: 'Demo: requests are only recorded; no drivers or matching yet.',
         fields: const [
           FieldDef('ride_type', 'نوع المركبة', 'Vehicle', options: [
-            ['car', 'سيارة', 'Car'],
+            ['car', 'ملاكي', 'Car'],
             ['motorcycle', 'موتوسيكل', 'Motorcycle'],
+            ['pickup_truck', 'ربع نقل', 'Pickup truck'],
+            ['jumbo_truck', 'جامبو', 'Jumbo truck'],
           ]),
           FieldDef('pickup', 'نقطة الانطلاق', 'Pickup'),
           FieldDef('dropoff', 'الوجهة', 'Dropoff'),
@@ -1245,6 +1321,97 @@ class _BookingsScreenState extends State<BookingsScreen> {
           }),
         ],
       ),
+    );
+  }
+}
+
+
+// ======================= ADMIN: COMPANY APPROVALS =======================
+
+class AdminCompaniesScreen extends StatefulWidget {
+  const AdminCompaniesScreen({super.key});
+  @override
+  State<AdminCompaniesScreen> createState() => _AdminCompaniesScreenState();
+}
+
+class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
+  List<Map<String, dynamic>> _rows = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await sb.from('companies').select().order('created_at', ascending: false);
+      if (!mounted) return;
+      setState(() {
+        _rows = List<Map<String, dynamic>>.from(rows);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _review(String id, bool approve) async {
+    try {
+      await sb.rpc('review_company', params: {'p_company': id, 'p_approve': approve});
+      if (mounted) snack(context, approve ? t('تمت الموافقة', 'Approved') : t('تم الرفض', 'Rejected'));
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(t('طلبات تسجيل الشركات', 'Company requests'))),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  if (_rows.isEmpty) Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(t('لا توجد طلبات', 'No requests')))),
+                  ..._rows.map((c) {
+                    final st = '${c['status']}';
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${c['company_name']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                            const SizedBox(height: 4),
+                            Text('${t('العنوان', 'Address')}: ${c['address']}'),
+                            Text('${t('الرقم الضريبي', 'Tax no.')}: ${c['tax_number']}'),
+                            Text('${t('المفوض', 'Representative')}: ${c['representative_name']} (${c['representative_phone'] ?? ''})'),
+                            const SizedBox(height: 4),
+                            Text('${t('الحالة', 'Status')}: $st', style: TextStyle(color: st == 'approved' ? Colors.green : (st == 'rejected' ? Colors.red : Colors.orange), fontWeight: FontWeight.bold)),
+                            if (st == 'pending')
+                              Row(
+                                children: [
+                                  FilledButton(onPressed: () => _review('${c['id']}', true), child: Text(t('موافقة', 'Approve'))),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton(onPressed: () => _review('${c['id']}', false), child: Text(t('رفض', 'Reject'))),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
     );
   }
 }
