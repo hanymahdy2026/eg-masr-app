@@ -1,27 +1,97 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:math';
-
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const String kSupabaseUrl = 'https://bdbdimphbrsezftindck.supabase.co';
 const String kSupabaseAnonKey = 'sb_publishable_Zik6vfMWUdxgdws1wrshjg_GeiJiqcq';
-const String kAdminControllerPhone = '01012055498';
-const String kMediaBucketName = 'eg_masr_media';
+const String kMediaBucket = 'eg_masr_media';
+const Color kBlue = Color(0xFF1877F2);
+const Color kGreen = Color(0xFF006A4E);
+
+SupabaseClient get sb => Supabase.instance.client;
+final ValueNotifier<bool> isAr = ValueNotifier<bool>(true);
+String t(String ar, String en) => isAr.value ? ar : en;
+
+String normPhone(String raw) {
+  var p = raw.replaceAll(RegExp(r'[\s\-()]'), '');
+  if (p.startsWith('00')) p = '+${p.substring(2)}';
+  if (p.startsWith('0')) p = '+20${p.substring(1)}';
+  if (p.isNotEmpty && !p.startsWith('+')) p = '+$p';
+  return p;
+}
+
+void snack(BuildContext c, String m, {bool err = false}) {
+  if (!c.mounted) return;
+  ScaffoldMessenger.of(c).showSnackBar(
+    SnackBar(content: Text(m), backgroundColor: err ? Colors.red.shade700 : kBlue),
+  );
+}
+
+String errText(Object e) {
+  if (e is PostgrestException) return e.message;
+  if (e is AuthException) return e.message;
+  return '$e';
+}
+
+// ---------- Phone permissions & device features (asked only when used) ----------
+
+Future<bool> ensurePermission(BuildContext c, Permission p) async {
+  var s = await p.status;
+  if (s.isGranted || s.isLimited) return true;
+  s = await p.request();
+  if (s.isGranted || s.isLimited) return true;
+  if (c.mounted) {
+    if (s.isPermanentlyDenied) {
+      snack(c, t('فعّل الصلاحية من إعدادات الهاتف', 'Enable the permission in phone settings'), err: true);
+      await openAppSettings();
+    } else {
+      snack(c, t('الصلاحية مطلوبة لتشغيل هذه الميزة', 'This feature needs the permission'), err: true);
+    }
+  }
+  return false;
+}
+
+Future<String?> pickContactPhone(BuildContext c) async {
+  if (!await ensurePermission(c, Permission.contacts)) return null;
+  final contact = await FlutterContacts.openExternalPick();
+  if (contact == null) return null;
+  final full = await FlutterContacts.getContact(contact.id, withProperties: true);
+  if (full == null || full.phones.isEmpty) return null;
+  return full.phones.first.number;
+}
+
+Future<String?> currentCoords(BuildContext c) async {
+  if (!await Geolocator.isLocationServiceEnabled()) {
+    if (c.mounted) snack(c, t('شغّل خدمة الموقع GPS', 'Turn on GPS location'), err: true);
+    return null;
+  }
+  if (!c.mounted || !await ensurePermission(c, Permission.locationWhenInUse)) return null;
+  final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
+  return '${pos.latitude.toStringAsFixed(5)},${pos.longitude.toStringAsFixed(5)}';
+}
+
+/// Picks an image/video (gallery or camera), uploads to Supabase Storage, returns the public URL.
+Future<String?> pickAndUpload(BuildContext c, {required bool video, required bool camera}) async {
+  if (camera && !await ensurePermission(c, Permission.camera)) return null;
+  final picker = ImagePicker();
+  final src = camera ? ImageSource.camera : ImageSource.gallery;
+  final XFile? f = video
+      ? await picker.pickVideo(source: src)
+      : await picker.pickImage(source: src, imageQuality: 80);
+  if (f == null) return null;
+  final bytes = await f.readAsBytes();
+  final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : (video ? 'mp4' : 'jpg');
+  final path = '${sb.auth.currentUser!.id}/${DateTime.now().millisecondsSinceEpoch}.$ext';
+  await sb.storage.from(kMediaBucket).uploadBinary(path, bytes);
+  return sb.storage.from(kMediaBucket).getPublicUrl(path);
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(
-    url: kSupabaseUrl,
-    anonKey: kSupabaseAnonKey,
-  );
+  await Supabase.initialize(url: kSupabaseUrl, anonKey: kSupabaseAnonKey);
   runApp(const EgMasrApp());
 }
 
@@ -30,1212 +100,305 @@ class EgMasrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'EG MASR',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1877F2)),
-        scaffoldBackgroundColor: const Color(0xFFF0F2F5),
-        cardTheme: CardThemeData(
-          color: Colors.white,
-          elevation: 1,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return ValueListenableBuilder<bool>(
+      valueListenable: isAr,
+      builder: (_, ar, __) => MaterialApp(
+        title: 'EG MASR',
+        debugShowCheckedModeBanner: false,
+        builder: (c, child) => Directionality(
+          textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
+          child: child!,
         ),
-        useMaterial3: true,
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: kBlue),
+          scaffoldBackgroundColor: const Color(0xFFF0F2F5),
+          useMaterial3: true,
+        ),
+        home: const AuthGate(),
       ),
-      home: const EgMasrHomeScreen(),
     );
   }
 }
 
-class EgMasrHomeScreen extends StatefulWidget {
-  const EgMasrHomeScreen({super.key});
+// ======================= AUTH =======================
+
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
 
   @override
-  State<EgMasrHomeScreen> createState() => _EgMasrHomeScreenState();
+  Widget build(BuildContext context) {
+    return StreamBuilder<AuthState>(
+      stream: sb.auth.onAuthStateChange,
+      builder: (_, __) =>
+          sb.auth.currentSession == null ? const LoginScreen() : const HomeScreen(),
+    );
+  }
 }
 
-class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
-  static const Color _fbBlue = Color(0xFF1877F2);
-  static const Color _green = Color(0xFF006A4E);
-
-  final ImagePicker _imagePicker = ImagePicker();
-
-  String _lang = 'ar';
-  bool get _isAr => _lang == 'ar';
-  String _t(String ar, String en) => _isAr ? ar : en;
-
-  int _tab = 0;
-  String _feedSection = 'feed';
-  bool _isBusy = false;
-  bool _isSubmitting = false;
-
-  String _userName = 'Hany Mahdy';
-  String _userPhone = '01012055498';
-  String _userBio = 'EG MASR Member';
-  String _accountRole = 'member';
-  String _bankAccount = 'EG3800030000101205549801';
-
-  late String _uniqueQrCode;
-  String? _walletId;
-  double _balance = 1500.00;
-  late String _pinHash;
-  double _dailyLimit = 1000.0;
-  double _monthlyLimit = 10000.0;
-  double _spentToday = 0.0;
-  double _spentMonth = 0.0;
-
-  String _postVisibility = 'all';
-  bool _allowNonFriendMessages = true;
-  bool _notifyTransfers = true;
-  bool _notifyChats = true;
-  bool _notifyTrips = true;
-
-  final TextEditingController _regNameCtrl = TextEditingController();
-  final TextEditingController _regPhoneCtrl = TextEditingController();
-  final TextEditingController _regBankCtrl = TextEditingController();
-  final TextEditingController _regPinCtrl = TextEditingController();
-  final TextEditingController _bioCtrl = TextEditingController();
-  final TextEditingController _dailyLimCtrl = TextEditingController();
-  final TextEditingController _monthlyLimCtrl = TextEditingController();
-
-  final TextEditingController _postCtrl = TextEditingController();
-  final TextEditingController _postMediaCtrl = TextEditingController();
-  String _postType = 'text';
-  final List<dynamic> _posts = [];
-  final Set<String> _likedIds = <String>{};
-  final Set<String> _savedIds = <String>{};
-  final List<String> _notifications = [];
-
-  final TextEditingController _friendNameCtrl = TextEditingController();
-  final TextEditingController _friendPhoneCtrl = TextEditingController();
-  final TextEditingController _reportTitleCtrl = TextEditingController();
-  final TextEditingController _reportDetailsCtrl = TextEditingController();
-  final List<dynamic> _relations = [];
-  final List<dynamic> _adminReports = [];
-
-  final TextEditingController _roomTitleCtrl = TextEditingController();
-  final TextEditingController _roomMembersCtrl = TextEditingController();
-  final TextEditingController _chatMsgCtrl = TextEditingController();
-  String _roomType = 'direct';
-  final List<dynamic> _rooms = [];
-  String? _activeRoomId;
-  final List<dynamic> _messages = [];
-  RealtimeChannel? _messagesChannel;
-
-  final TextEditingController _transferTargetCtrl = TextEditingController();
-  final TextEditingController _transferAmtCtrl = TextEditingController(text: '100');
-  final TextEditingController _topupAmtCtrl = TextEditingController(text: '250');
-  final TextEditingController _transferPinCtrl = TextEditingController();
-  String _transferMode = 'qr';
-  final List<dynamic> _transactions = [];
-
-  String _rideType = 'motorcycle';
-  final TextEditingController _pickupCtrl = TextEditingController();
-  final TextEditingController _dropoffCtrl = TextEditingController();
-  final TextEditingController _kmCtrl = TextEditingController(text: '10');
-  final TextEditingController _agreedPriceCtrl = TextEditingController(text: '350');
-  final List<dynamic> _rides = [];
-
-  final TextEditingController _busCodeCtrl = TextEditingController(text: 'BUS-101');
-  final TextEditingController _busRouteCtrl = TextEditingController(text: 'العاشر من رمضان - القاهرة');
-  final TextEditingController _busStopCtrl = TextEditingController(text: 'المحطة الرئيسية');
-  final List<dynamic> _busRoutes = [];
-
-  String _billType = 'electricity';
-  final TextEditingController _billSubscriberCtrl = TextEditingController();
-  final TextEditingController _billAmountCtrl = TextEditingController(text: '150');
-  final List<dynamic> _billPayments = [];
-
-  String _govServiceType = 'civil_record';
-  final TextEditingController _govRefCtrl = TextEditingController();
-  final TextEditingController _govDetailsCtrl = TextEditingController();
-  final List<dynamic> _govRequests = [];
-
-  String _venueCatFilter = 'all';
-  final TextEditingController _bookingDateCtrl = TextEditingController(text: '2026-12-22');
-  final TextEditingController _bookingGuestsCtrl = TextEditingController(text: '2');
-  final TextEditingController _bookingNotesCtrl = TextEditingController();
-  final List<dynamic> _venues = [
-    {
-      'id': 'h1',
-      'category': 'hotel',
-      'name_ar': 'فندق النيل بلازا',
-      'name_en': 'Nile Plaza Hotel',
-      'offer_ar': 'خصم 20% + إفطار مجاني',
-      'offer_en': '20% off + free breakfast',
-      'price': 1200.0,
-    },
-    {
-      'id': 'r1',
-      'category': 'restaurant',
-      'name_ar': 'مطعم ليالي الشرق',
-      'name_en': 'Layali Al Sharq',
-      'offer_ar': 'جلسات عائلية + ضيافة ترحيبية',
-      'offer_en': 'Family seating + welcome hospitality',
-      'price': 550.0,
-    },
-    {
-      'id': 'c1',
-      'category': 'cafe',
-      'name_ar': 'كافيه روف العاشر',
-      'name_en': '10th Roof Cafe',
-      'offer_ar': 'ركن هادئ للعمل + مشروبات مختصة',
-      'offer_en': 'Quiet work corner + specialty drinks',
-      'price': 240.0,
-    },
-  ];
-  final List<dynamic> _bookings = [];
-
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
   @override
-  void initState() {
-    super.initState();
-    _uniqueQrCode = _generateQrCode(_userPhone);
-    _pinHash = _hashPin('1234');
-    _syncControllersFromState();
-    _notifications.add(_t('مرحباً بك في EG MASR', 'Welcome to EG MASR'));
-    unawaited(_initSession());
-  }
+  State<LoginScreen> createState() => _LoginScreenState();
+}
 
-  void _syncControllersFromState() {
-    _regNameCtrl.text = _userName;
-    _regPhoneCtrl.text = _userPhone;
-    _regBankCtrl.text = _bankAccount;
-    _bioCtrl.text = _userBio;
-    _dailyLimCtrl.text = _dailyLimit.toStringAsFixed(0);
-    _monthlyLimCtrl.text = _monthlyLimit.toStringAsFixed(0);
-  }
-
-  Future<void> _initSession() async {
-    await _loadLocalPreferences();
-    await _syncTabData(_tab);
-  }
-
-  Future<void> _loadLocalPreferences() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!mounted) return;
-      setState(() {
-        _lang = prefs.getString('eg_masr_lang') ?? _lang;
-        _userName = prefs.getString('eg_masr_user_name') ?? _userName;
-        _userPhone = prefs.getString('eg_masr_user_phone') ?? _userPhone;
-        _userBio = prefs.getString('eg_masr_user_bio') ?? _userBio;
-        _accountRole = prefs.getString('eg_masr_account_role') ?? _accountRole;
-        _bankAccount = prefs.getString('eg_masr_bank_account') ?? _bankAccount;
-        _dailyLimit = prefs.getDouble('eg_masr_daily_limit') ?? _dailyLimit;
-        _monthlyLimit = prefs.getDouble('eg_masr_monthly_limit') ?? _monthlyLimit;
-        _spentToday = prefs.getDouble('eg_masr_spent_today') ?? _spentToday;
-        _spentMonth = prefs.getDouble('eg_masr_spent_month') ?? _spentMonth;
-        _postVisibility = prefs.getString('eg_masr_post_visibility') ?? _postVisibility;
-        _allowNonFriendMessages = prefs.getBool('eg_masr_allow_non_friend_msg') ?? _allowNonFriendMessages;
-        _notifyTransfers = prefs.getBool('eg_masr_notify_transfers') ?? _notifyTransfers;
-        _notifyChats = prefs.getBool('eg_masr_notify_chats') ?? _notifyChats;
-        _notifyTrips = prefs.getBool('eg_masr_notify_trips') ?? _notifyTrips;
-        _pinHash = prefs.getString('eg_masr_pin_hash') ?? _pinHash;
-        _uniqueQrCode = prefs.getString('eg_masr_qr_code') ?? _generateQrCode(_userPhone);
-        _syncControllersFromState();
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _saveLocalPreferences() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('eg_masr_lang', _lang);
-      await prefs.setString('eg_masr_user_name', _userName);
-      await prefs.setString('eg_masr_user_phone', _userPhone);
-      await prefs.setString('eg_masr_user_bio', _userBio);
-      await prefs.setString('eg_masr_account_role', _accountRole);
-      await prefs.setString('eg_masr_bank_account', _bankAccount);
-      await prefs.setDouble('eg_masr_daily_limit', _dailyLimit);
-      await prefs.setDouble('eg_masr_monthly_limit', _monthlyLimit);
-      await prefs.setDouble('eg_masr_spent_today', _spentToday);
-      await prefs.setDouble('eg_masr_spent_month', _spentMonth);
-      await prefs.setString('eg_masr_post_visibility', _postVisibility);
-      await prefs.setBool('eg_masr_allow_non_friend_msg', _allowNonFriendMessages);
-      await prefs.setBool('eg_masr_notify_transfers', _notifyTransfers);
-      await prefs.setBool('eg_masr_notify_chats', _notifyChats);
-      await prefs.setBool('eg_masr_notify_trips', _notifyTrips);
-      await prefs.setString('eg_masr_pin_hash', _pinHash);
-      await prefs.setString('eg_masr_qr_code', _uniqueQrCode);
-    } catch (_) {}
-  }
-
-  Future<void> _saveAccountAndSecurity() async {
-    final name = _regNameCtrl.text.trim();
-    final phone = _normalizeLookup(_regPhoneCtrl.text);
-    final bio = _bioCtrl.text.trim();
-    final bank = _regBankCtrl.text.trim();
-    final pin = _regPinCtrl.text.trim();
-    final daily = double.tryParse(_dailyLimCtrl.text.trim()) ?? _dailyLimit;
-    final monthly = double.tryParse(_monthlyLimCtrl.text.trim()) ?? _monthlyLimit;
-
-    if (name.isEmpty || phone.length < 8) {
-      _snack(_t('أدخل اسماً ورقم هاتف صحيحاً', 'Enter a valid name and phone number'));
-      return;
-    }
-    if (daily <= 0 || monthly < daily) {
-      _snack(_t('تحقق من حدود التحويل اليومية والشهرية', 'Check daily and monthly limits'));
-      return;
-    }
-    if (pin.isNotEmpty && pin.length < 4) {
-      _snack(_t('الرقم السري يجب أن يكون 4 أرقام أو أكثر', 'PIN must be at least 4 characters'));
-      return;
-    }
-
-    setState(() {
-      _userName = name;
-      _userPhone = phone;
-      if (bio.isNotEmpty) _userBio = bio;
-      if (bank.isNotEmpty) _bankAccount = bank;
-      _dailyLimit = daily;
-      _monthlyLimit = monthly;
-      if (pin.isNotEmpty) _pinHash = _hashPin(pin);
-      if (_normalizeLookup(phone) == _normalizeLookup(kAdminControllerPhone)) {
-        _accountRole = 'admin';
-      }
-      _regPinCtrl.clear();
-    });
-
-    await _saveLocalPreferences();
-    await _loadWallet();
-    _snack(_t('تم حفظ بيانات الحساب والأمان بنجاح', 'Account and security settings saved'));
-  }
-
-  Future<void> _syncTabData(int tabIndex) async {
-    if (_isBusy) return;
-    if (mounted) setState(() => _isBusy = true);
-    try {
-      if (tabIndex == 0) {
-        await Future.wait([
-          _loadPosts(),
-          _loadRelations(),
-          _loadReports(),
-        ]);
-      } else if (tabIndex == 1) {
-        await _loadRooms();
-      } else {
-        await Future.wait([
-          _loadWallet(),
-          _loadRides(),
-          _loadBookings(),
-          _loadBusRoutes(),
-          _loadBillPayments(),
-          _loadGovRequests(),
-        ]);
-      }
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
-  }
+class _LoginScreenState extends State<LoginScreen> {
+  final _email = TextEditingController();
+  final _pass = TextEditingController();
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+  bool _signUp = false;
+  bool _busy = false;
 
   @override
   void dispose() {
-    unawaited(_messagesChannel?.unsubscribe() ?? Future.value());
-    _regNameCtrl.dispose();
-    _regPhoneCtrl.dispose();
-    _regBankCtrl.dispose();
-    _regPinCtrl.dispose();
-    _bioCtrl.dispose();
-    _dailyLimCtrl.dispose();
-    _monthlyLimCtrl.dispose();
-    _postCtrl.dispose();
-    _postMediaCtrl.dispose();
-    _friendNameCtrl.dispose();
-    _friendPhoneCtrl.dispose();
-    _reportTitleCtrl.dispose();
-    _reportDetailsCtrl.dispose();
-    _roomTitleCtrl.dispose();
-    _roomMembersCtrl.dispose();
-    _chatMsgCtrl.dispose();
-    _transferTargetCtrl.dispose();
-    _transferAmtCtrl.dispose();
-    _topupAmtCtrl.dispose();
-    _transferPinCtrl.dispose();
-    _pickupCtrl.dispose();
-    _dropoffCtrl.dispose();
-    _kmCtrl.dispose();
-    _agreedPriceCtrl.dispose();
-    _busCodeCtrl.dispose();
-    _busRouteCtrl.dispose();
-    _busStopCtrl.dispose();
-    _billSubscriberCtrl.dispose();
-    _billAmountCtrl.dispose();
-    _govRefCtrl.dispose();
-    _govDetailsCtrl.dispose();
-    _bookingDateCtrl.dispose();
-    _bookingGuestsCtrl.dispose();
-    _bookingNotesCtrl.dispose();
+    _email.dispose();
+    _pass.dispose();
+    _name.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
-  String _hashPin(String pin) => sha256.convert(utf8.encode(pin.trim())).toString();
-  String _normalizeLookup(String raw) => raw.replaceAll(RegExp(r'\s+'), '').trim();
-
-  String _generateQrCode(String phone) {
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    final tail = digits.length >= 6 ? digits.substring(digits.length - 6) : digits;
-    final rnd = Random.secure().nextInt(899999) + 100000;
-    return 'EGM-$tail-$rnd';
-  }
-
-  List<dynamic> _asList(dynamic raw) {
-    if (raw is List) return List<dynamic>.from(raw);
-    return [];
-  }
-
-  bool _isValidHttpUrl(String? url) {
-    if (url == null || url.trim().isEmpty) return false;
-    final uri = Uri.tryParse(url.trim());
-    return uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
-  }
-
-  void _snack(String msg, {bool isError = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: isError ? Colors.red.shade700 : _fbBlue,
-      ),
-    );
-  }
-
-  Future<bool> _ensurePermission(Permission permission) async {
-    final status = await permission.status;
-    if (status.isGranted) return true;
-    final result = await permission.request();
-    if (result.isGranted) return true;
-    if (result.isPermanentlyDenied) {
-      _snack(_t('يرجى تفعيل الصلاحية من إعدادات الهاتف', 'Please enable permission in device settings'), isError: true);
-      await openAppSettings();
-    }
-    return false;
-  }
-
-  Future<void> _pickAndUploadMedia({required bool isVideo, bool fromCamera = false}) async {
-    if (_isSubmitting) return;
-    final permOk = fromCamera
-        ? await _ensurePermission(Permission.camera)
-        : await _ensurePermission(isVideo ? Permission.videos : Permission.photos);
-    if (!permOk) return;
-    final XFile? file = isVideo
-        ? await _imagePicker.pickVideo(source: fromCamera ? ImageSource.camera : ImageSource.gallery)
-        : await _imagePicker.pickImage(source: fromCamera ? ImageSource.camera : ImageSource.gallery, imageQuality: 80);
-    if (file == null) return;
-    setState(() => _isSubmitting = true);
-    try {
-      final bytes = await file.readAsBytes();
-      final ext = file.name.contains('.') ? file.name.split('.').last.toLowerCase() : (isVideo ? 'mp4' : 'jpg');
-      final cleanPhone = _userPhone.replaceAll(RegExp(r'\D'), '');
-      final path = 'media/${cleanPhone.isEmpty ? "user" : cleanPhone}/${DateTime.now().millisecondsSinceEpoch}.$ext';
-      await Supabase.instance.client.storage
-          .from(kMediaBucketName)
-          .uploadBinary(path, bytes, fileOptions: const FileOptions(upsert: true));
-      final publicUrl = Supabase.instance.client.storage.from(kMediaBucketName).getPublicUrl(path);
-      if (!mounted) return;
-      setState(() {
-        _postType = isVideo ? 'video' : 'image';
-        _postMediaCtrl.text = publicUrl;
-      });
-      _snack(_t('تم رفع الملف بنجاح', 'Media uploaded successfully'));
-    } catch (e) {
-      _snack('${_t("تعذر رفع الملف", "Upload failed")}: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<String?> _getCurrentCoordinatesText() async {
-    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      _snack(_t('يرجى تشغيل خدمة الموقع GPS في الهاتف', 'Please enable GPS location service'), isError: true);
-      return null;
-    }
-    final permOk = await _ensurePermission(Permission.locationWhenInUse);
-    if (!permOk) return null;
-    final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
-    return '${pos.latitude.toStringAsFixed(5)},${pos.longitude.toStringAsFixed(5)}';
-  }
-
-  Future<void> _pickContactIntoFriendFields() async {
-    final permOk = await _ensurePermission(Permission.contacts);
-    if (!permOk) return;
-    final contact = await FlutterContacts.openExternalPick();
-    if (contact == null) return;
-    final full = await FlutterContacts.getContact(contact.id, withProperties: true);
-    final phone = full?.phones.isNotEmpty == true ? full!.phones.first.number : '';
-    final name = full?.displayName ?? '';
-    if (!mounted) return;
-    setState(() {
-      if (name.isNotEmpty) _friendNameCtrl.text = name;
-      if (phone.isNotEmpty) _friendPhoneCtrl.text = phone;
-    });
-  }
-
-  Future<void> _loadPosts() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('posts')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(25);
-      if (!mounted) return;
-      setState(() {
-        _posts
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _createPost() async {
-    if (_isSubmitting) return;
-    final content = _postCtrl.text.trim();
-    final mediaUrl = _postMediaCtrl.text.trim();
-    if (content.isEmpty && mediaUrl.isEmpty) {
-      _snack(_t('اكتب منشوراً أو أضف رابط وسائط', 'Write a post or attach media URL'), isError: true);
+  Future<void> _submit() async {
+    if (_busy) return;
+    final email = _email.text.trim();
+    final pass = _pass.text;
+    if (email.isEmpty || pass.length < 6) {
+      snack(context, t('أدخل إيميل وكلمة سر (6 أحرف على الأقل)', 'Enter email and password (min 6 chars)'), err: true);
       return;
     }
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('posts')
-          .insert({
-            'author_name': _userName,
-            'author_phone': _userPhone,
-            'content': content,
-            'media_url': mediaUrl.isEmpty ? null : mediaUrl,
-            'post_type': _postType,
-            'visibility': _postVisibility,
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _posts.insert(0, row);
-        _postCtrl.clear();
-        _postMediaCtrl.clear();
-        _postType = 'text';
-        _notifications.insert(0, _t('تم نشر منشورك بنجاح', 'Your post has been published'));
-      });
-      _snack(_t('تم النشر', 'Published'));
-    } catch (e) {
-      _snack('${_t("تعذر النشر", "Post failed")}: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadRelations() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('relations')
-          .select()
-          .eq('owner_phone', _normalizeLookup(_userPhone))
-          .order('created_at', ascending: false);
-      if (!mounted) return;
-      setState(() {
-        _relations
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _addRelation() async {
-    if (_isSubmitting) return;
-    final name = _friendNameCtrl.text.trim();
-    final phone = _normalizeLookup(_friendPhoneCtrl.text);
-    if (phone.isEmpty) {
-      _snack(_t('أدخل رقم الهاتف', 'Enter phone number'), isError: true);
+    if (_signUp && (_name.text.trim().isEmpty || _phone.text.trim().length < 8)) {
+      snack(context, t('أدخل الاسم ورقم الهاتف', 'Enter name and phone'), err: true);
       return;
     }
-    setState(() => _isSubmitting = true);
+    setState(() => _busy = true);
     try {
-      final row = await Supabase.instance.client
-          .from('relations')
-          .insert({
-            'owner_phone': _normalizeLookup(_userPhone),
-            'friend_name': name.isEmpty ? phone : name,
-            'friend_phone': phone,
-            'status': 'connected',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _relations.insert(0, row);
-        _friendNameCtrl.clear();
-        _friendPhoneCtrl.clear();
-      });
-      _snack(_t('تمت الإضافة', 'Added'));
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadReports() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('admin_reports')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(20);
-      if (!mounted) return;
-      setState(() {
-        _adminReports
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _submitAdminReport() async {
-    if (_isSubmitting) return;
-    final title = _reportTitleCtrl.text.trim();
-    final details = _reportDetailsCtrl.text.trim();
-    if (title.isEmpty && details.isEmpty) {
-      _snack(_t('أدخل عنوان البلاغ أو تفاصيله', 'Enter report title or details'), isError: true);
-      return;
-    }
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('admin_reports')
-          .insert({
-            'reporter_phone': _normalizeLookup(_userPhone),
-            'title': title.isEmpty ? _t('بلاغ مستخدم', 'User Report') : title,
-            'details': details,
-            'status': 'open',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _adminReports.insert(0, row);
-        _reportTitleCtrl.clear();
-        _reportDetailsCtrl.clear();
-      });
-      _snack(_t('تم إرسال البلاغ للإدارة', 'Report sent to admin'));
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadRooms() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('chat_rooms')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(20);
-      if (!mounted) return;
-      setState(() {
-        _rooms
-          ..clear()
-          ..addAll(_asList(rows));
-        if (_activeRoomId == null && _rooms.isNotEmpty) {
-          _activeRoomId = '${_rooms.first['id']}';
+      if (_signUp) {
+        final res = await sb.auth.signUp(
+          email: email,
+          password: pass,
+          data: {'name': _name.text.trim(), 'phone': normPhone(_phone.text)},
+        );
+        if (res.session == null && mounted) {
+          snack(context, t('تم إنشاء الحساب. أكّد الإيميل ثم سجّل الدخول', 'Account created. Confirm your email then sign in'));
         }
-      });
-      if (_activeRoomId != null) {
-        await _openRoom(_activeRoomId!);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _createRoom() async {
-    if (_isSubmitting) return;
-    final title = _roomTitleCtrl.text.trim();
-    if (title.isEmpty) {
-      _snack(_t('أدخل اسم الغرفة أو المحادثة', 'Enter room or chat title'), isError: true);
-      return;
-    }
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('chat_rooms')
-          .insert({
-            'title': title,
-            'room_type': _roomType,
-            'created_by_phone': _normalizeLookup(_userPhone),
-            'members': _roomMembersCtrl.text.trim(),
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _rooms.insert(0, row);
-        _activeRoomId = '${row['id']}';
-        _roomTitleCtrl.clear();
-        _roomMembersCtrl.clear();
-      });
-      await _openRoom('${row['id']}');
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _openRoom(String roomId) async {
-    _activeRoomId = roomId;
-    await _messagesChannel?.unsubscribe();
-    try {
-      final rows = await Supabase.instance.client
-          .from('chat_messages')
-          .select()
-          .eq('room_id', roomId)
-          .order('created_at', ascending: true)
-          .limit(50);
-      if (!mounted) return;
-      setState(() {
-        _messages
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-
-    _messagesChannel = Supabase.instance.client
-        .channel('public:chat_messages:$roomId')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'chat_messages',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'room_id',
-            value: roomId,
-          ),
-          callback: (payload) {
-            if (!mounted) return;
-            setState(() => _messages.add(payload.newRecord));
-          },
-        )
-        .subscribe();
-  }
-
-  Future<void> _sendChatMessage() async {
-    if (_isSubmitting) return;
-    final text = _chatMsgCtrl.text.trim();
-    if (text.isEmpty || _activeRoomId == null) return;
-    setState(() => _isSubmitting = true);
-    try {
-      await Supabase.instance.client.from('chat_messages').insert({
-        'room_id': _activeRoomId,
-        'sender_phone': _normalizeLookup(_userPhone),
-        'sender_name': _userName,
-        'body': text,
-      });
-      if (!mounted) return;
-      _chatMsgCtrl.clear();
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadWallet() async {
-    try {
-      final cleanPhone = _normalizeLookup(_userPhone);
-      final existing = await Supabase.instance.client
-          .from('wallets')
-          .select()
-          .eq('owner_phone', cleanPhone)
-          .maybeSingle();
-      if (existing != null) {
-        if (!mounted) return;
-        setState(() {
-          _walletId = '${existing['id']}';
-          _balance = (existing['balance'] as num?)?.toDouble() ?? _balance;
-        });
       } else {
-        final created = await Supabase.instance.client
-            .from('wallets')
-            .insert({
-              'owner_phone': cleanPhone,
-              'owner_name': _userName,
-              'balance': _balance,
-              'qr_code': _uniqueQrCode,
-            })
-            .select()
-            .single();
-        if (!mounted) return;
-        setState(() {
-          _walletId = '${created['id']}';
-          _balance = (created['balance'] as num?)?.toDouble() ?? _balance;
-        });
+        await sb.auth.signInWithPassword(email: email, password: pass);
       }
-      if (_walletId != null) {
-        final txRows = await Supabase.instance.client
-            .from('wallet_transactions')
-            .select()
-            .eq('wallet_id', _walletId!)
-            .order('created_at', ascending: false)
-            .limit(15);
-        if (!mounted) return;
-        setState(() {
-          _transactions
-            ..clear()
-            ..addAll(_asList(txRows));
-        });
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _topUpWallet() async {
-    if (_isSubmitting) return;
-    final amt = double.tryParse(_topupAmtCtrl.text.trim()) ?? 0;
-    if (amt <= 0) {
-      _snack(_t('أدخل مبلغ شحن صحيح', 'Enter a valid top-up amount'), isError: true);
-      return;
-    }
-    final newBal = _balance + amt;
-    setState(() => _isSubmitting = true);
-    try {
-      final db = Supabase.instance.client;
-      if (_walletId != null) {
-        await db.from('wallets').update({'balance': newBal}).eq('id', _walletId!);
-        await db.from('wallet_transactions').insert({
-          'wallet_id': _walletId,
-          'type': 'top_up',
-          'amount': amt,
-          'note': _t('شحن محفظة فوري', 'Instant wallet top-up'),
-        });
-      }
-      if (!mounted) return;
-      setState(() {
-        _balance = newBal;
-        if (_notifyTransfers) {
-          _notifications.insert(0, '${_t("شحن محفظة", "Top-up")}: +$amt ${_t("ج.م", "EGP")}');
-        }
-      });
-      await _loadWallet();
-      _snack(_t('تم شحن المحفظة بنجاح', 'Wallet topped up successfully'));
     } catch (e) {
-      _snack('${_t("تعذر الشحن", "Top-up failed")}: $e', isError: true);
+      if (mounted) snack(context, errText(e), err: true);
     } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _sendTransfer() async {
-    if (_isSubmitting) return;
-    final target = _transferTargetCtrl.text.trim();
-    final amt = double.tryParse(_transferAmtCtrl.text.trim()) ?? 0;
-    final pin = _transferPinCtrl.text.trim();
-
-    if (target.isEmpty || amt <= 0) {
-      _snack(_t('أدخل المستلم والمبلغ الصحيح', 'Enter recipient and valid amount'), isError: true);
-      return;
-    }
-    if (pin.isNotEmpty && _hashPin(pin) != _pinHash) {
-      _snack(_t('الرقم السري غير صحيح', 'Incorrect PIN'), isError: true);
-      return;
-    }
-    if (amt > _balance) {
-      _snack(_t('الرصيد غير كافٍ', 'Insufficient balance'), isError: true);
-      return;
-    }
-    if (amt > _dailyLimit || (_spentToday + amt) > _dailyLimit) {
-      _snack(_t('تجاوزت الحد اليومي للتحويل', 'Daily transfer limit exceeded'), isError: true);
-      return;
-    }
-    if (amt > _monthlyLimit || (_spentMonth + amt) > _monthlyLimit) {
-      _snack(_t('تجاوزت الحد الشهري للتحويل', 'Monthly transfer limit exceeded'), isError: true);
-      return;
-    }
-
-    final newBal = _balance - amt;
-    setState(() => _isSubmitting = true);
-    try {
-      final db = Supabase.instance.client;
-      if (_walletId != null) {
-        await db.from('wallets').update({'balance': newBal}).eq('id', _walletId!);
-        await db.from('wallet_transactions').insert({
-          'wallet_id': _walletId,
-          'type': 'transfer_out',
-          'amount': amt,
-          'note': '${_t("تحويل عبر", "Transfer via")} $_transferMode -> $target',
-        });
-      }
-      if (!mounted) return;
-      setState(() {
-        _balance = newBal;
-        _spentToday += amt;
-        _spentMonth += amt;
-        _transferTargetCtrl.clear();
-        _transferPinCtrl.clear();
-        if (_notifyTransfers) {
-          _notifications.insert(0, '${_t("تحويل", "Transfer")}: -$amt ${_t("ج.م", "EGP")} ($target)');
-        }
-      });
-      await _saveLocalPreferences();
-      await _loadWallet();
-      _snack(_t('تم إرسال التحويل بنجاح', 'Transfer sent successfully'));
-    } catch (e) {
-      _snack('${_t("تعذر التحويل", "Transfer failed")}: $e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadRides() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('rides')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(15);
-      if (!mounted) return;
-      setState(() {
-        _rides
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _createRide() async {
-    if (_isSubmitting) return;
-    final pickup = _pickupCtrl.text.trim();
-    final dropoff = _dropoffCtrl.text.trim();
-    final price = double.tryParse(_agreedPriceCtrl.text.trim()) ?? 0;
-    if (pickup.isEmpty || dropoff.isEmpty || price <= 0) {
-      _snack(_t('أدخل نقطة الانطلاق والوجهة والسعر', 'Enter pickup, dropoff, and price'), isError: true);
-      return;
-    }
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('rides')
-          .insert({
-            'rider_phone': _normalizeLookup(_userPhone),
-            'ride_type': _rideType,
-            'pickup': pickup,
-            'dropoff': dropoff,
-            'distance_km': double.tryParse(_kmCtrl.text.trim()) ?? 10,
-            'agreed_price': price,
-            'status': 'requested',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _rides.insert(0, row);
-        _pickupCtrl.clear();
-        _dropoffCtrl.clear();
-        if (_notifyTrips) {
-          _notifications.insert(0, '${_t("طلب مشوار", "Ride")}: $pickup -> $dropoff');
-        }
-      });
-      _snack(_t('تم تسجيل طلب المشوار', 'Ride request created'));
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadBusRoutes() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('bus_routes')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(15);
-      if (!mounted) return;
-      setState(() {
-        _busRoutes
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _trackOrAddBusRoute() async {
-    if (_isSubmitting) return;
-    final code = _busCodeCtrl.text.trim();
-    final route = _busRouteCtrl.text.trim();
-    final stop = _busStopCtrl.text.trim();
-    if (code.isEmpty || route.isEmpty) {
-      _snack(_t('أدخل كود الباص وخط السير', 'Enter bus code and route'), isError: true);
-      return;
-    }
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('bus_routes')
-          .insert({
-            'user_phone': _userPhone,
-            'bus_code': code,
-            'route_name': route,
-            'current_stop': stop.isEmpty ? _t('نقطة الانطلاق', 'Departure') : stop,
-            'next_stop': _t('المحطة التالية', 'Next stop'),
-            'eta_minutes': 8,
-            'status': 'en_route',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _busRoutes.insert(0, row);
-        if (_notifyTrips) {
-          _notifications.insert(0, '${_t("متابعة باص", "Bus tracking")}: $code ($route)');
-        }
-      });
-      _snack(_t('تم تحديث متابعة الباص', 'Bus tracking updated'));
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadBillPayments() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('bill_payments')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(15);
-      if (!mounted) return;
-      setState(() {
-        _billPayments
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _payBill() async {
-    if (_isSubmitting) return;
-    final sub = _billSubscriberCtrl.text.trim();
-    final amt = double.tryParse(_billAmountCtrl.text.trim()) ?? 0;
-    if (sub.isEmpty || amt <= 0) {
-      _snack(_t('أدخل رقم المشترك والمبلغ', 'Enter subscriber number and amount'), isError: true);
-      return;
-    }
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('bill_payments')
-          .insert({
-            'user_phone': _normalizeLookup(_userPhone),
-            'bill_type': _billType,
-            'subscriber_code': sub,
-            'amount': amt,
-            'status': 'paid',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _billPayments.insert(0, row);
-        _billSubscriberCtrl.clear();
-      });
-      _snack(_t('تم تسجيل سداد الفاتورة', 'Bill payment recorded'));
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadGovRequests() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('gov_requests')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(15);
-      if (!mounted) return;
-      setState(() {
-        _govRequests
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _submitGovRequest() async {
-    if (_isSubmitting) return;
-    final ref = _govRefCtrl.text.trim();
-    final details = _govDetailsCtrl.text.trim();
-    if (ref.isEmpty && details.isEmpty) {
-      _snack(_t('أدخل رقم المرجع أو تفاصيل الطلب', 'Enter reference number or request details'), isError: true);
-      return;
-    }
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('gov_requests')
-          .insert({
-            'user_phone': _normalizeLookup(_userPhone),
-            'service_type': _govServiceType,
-            'reference_code': ref,
-            'details': details,
-            'status': 'submitted',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _govRequests.insert(0, row);
-        _govRefCtrl.clear();
-        _govDetailsCtrl.clear();
-      });
-      _snack(_t('تم إرسال الطلب الحكومي', 'Government request submitted'));
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  Future<void> _loadBookings() async {
-    try {
-      final rows = await Supabase.instance.client
-          .from('bookings')
-          .select()
-          .order('created_at', ascending: false)
-          .limit(15);
-      if (!mounted) return;
-      setState(() {
-        _bookings
-          ..clear()
-          ..addAll(_asList(rows));
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _createBooking(Map<String, dynamic> venue) async {
-    if (_isSubmitting) return;
-    final guests = int.tryParse(_bookingGuestsCtrl.text.trim()) ?? 1;
-    setState(() => _isSubmitting = true);
-    try {
-      final row = await Supabase.instance.client
-          .from('bookings')
-          .insert({
-            'user_phone': _normalizeLookup(_userPhone),
-            'venue_id': venue['id'],
-            'venue_name': _isAr ? venue['name_ar'] : venue['name_en'],
-            'category': venue['category'],
-            'booking_date': _bookingDateCtrl.text.trim(),
-            'guests': guests,
-            'notes': _bookingNotesCtrl.text.trim(),
-            'status': 'confirmed',
-          })
-          .select()
-          .single();
-      if (!mounted) return;
-      setState(() {
-        _bookings.insert(0, row);
-        _bookingNotesCtrl.clear();
-      });
-      _snack(_t('تم تأكيد الحجز', 'Booking confirmed'));
-    } catch (e) {
-      _snack('$e', isError: true);
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isAdmin = _normalizeLookup(_userPhone) == _normalizeLookup(kAdminControllerPhone) || _accountRole == 'admin';
-    return Directionality(
-      textDirection: _isAr ? TextDirection.rtl : TextDirection.ltr,
-      child: Scaffold(
-        appBar: AppBar(
-          backgroundColor: _fbBlue,
-          foregroundColor: Colors.white,
-          title: Row(
-            children: [
-              const Text('EG MASR', style: TextStyle(fontWeight: FontWeight.bold)),
-              if (isAdmin) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(color: _green, borderRadius: BorderRadius.circular(8)),
-                  child: Text(_t('إدارة', 'ADMIN'), style: const TextStyle(fontSize: 11)),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.language),
-              tooltip: _t('تغيير اللغة', 'Switch Language'),
-              onPressed: () async {
-                setState(() => _lang = _isAr ? 'en' : 'ar');
-                await _saveLocalPreferences();
-              },
-            ),
-            IconButton(
-              icon: const Icon(Icons.refresh),
-              tooltip: _t('تحديث', 'Refresh'),
-              onPressed: () => _syncTabData(_tab),
-            ),
-          ],
-        ),
-        body: _isBusy && _posts.isEmpty && _rooms.isEmpty
-            ? const Center(child: CircularProgressIndicator())
-            : IndexedStack(
-                index: _tab,
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildCommunityTab(),
-                  _buildChatTab(),
-                  _buildServicesTab(),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton.icon(
+                      onPressed: () => isAr.value = !isAr.value,
+                      icon: const Icon(Icons.language),
+                      label: Text(t('English', 'عربي')),
+                    ),
+                  ),
+                  const Icon(Icons.public, size: 64, color: kBlue),
+                  const SizedBox(height: 8),
+                  const Text('EG MASR', textAlign: TextAlign.center, style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: kBlue)),
+                  const SizedBox(height: 24),
+                  if (_signUp) ...[
+                    TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم الكامل', 'Full name'), border: const OutlineInputBorder())),
+                    const SizedBox(height: 10),
+                    TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم الهاتف', 'Phone number'), border: const OutlineInputBorder())),
+                    const SizedBox(height: 10),
+                  ],
+                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: t('الإيميل', 'Email'), border: const OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة السر', 'Password'), border: const OutlineInputBorder())),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: _busy ? null : _submit,
+                    child: _busy
+                        ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Text(_signUp ? t('إنشاء حساب', 'Create account') : t('تسجيل الدخول', 'Sign in')),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _signUp = !_signUp),
+                    child: Text(_signUp ? t('عندي حساب بالفعل', 'I already have an account') : t('إنشاء حساب جديد', 'Create a new account')),
+                  ),
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ======================= HOME =======================
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: isAr,
+      builder: (_, __, ___) => Scaffold(
+        appBar: AppBar(
+          backgroundColor: kBlue,
+          foregroundColor: Colors.white,
+          title: const Text('EG MASR', style: TextStyle(fontWeight: FontWeight.bold)),
+          actions: [
+            IconButton(icon: const Icon(Icons.language), onPressed: () => isAr.value = !isAr.value),
+            IconButton(icon: const Icon(Icons.logout), tooltip: t('خروج', 'Sign out'), onPressed: () => sb.auth.signOut()),
+          ],
+        ),
+        body: IndexedStack(index: _tab, children: const [FeedTab(), ChatTab(), ServicesTab()]),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _tab,
-          onDestinationSelected: (idx) async {
-            setState(() => _tab = idx);
-            await _syncTabData(idx);
-          },
+          onDestinationSelected: (i) => setState(() => _tab = i),
           destinations: [
-            NavigationDestination(icon: const Icon(Icons.dynamic_feed), label: _t('المجتمع', 'Feed')),
-            NavigationDestination(icon: const Icon(Icons.chat_bubble), label: _t('الدردشة', 'Chat')),
-            NavigationDestination(icon: const Icon(Icons.account_balance_wallet), label: _t('المحفظة والخدمات', 'Wallet & Services')),
+            NavigationDestination(icon: const Icon(Icons.dynamic_feed), label: t('المجتمع', 'Feed')),
+            NavigationDestination(icon: const Icon(Icons.chat_bubble), label: t('الدردشة', 'Chat')),
+            NavigationDestination(icon: const Icon(Icons.apps), label: t('الخدمات', 'Services')),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildCommunityTab() {
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Wrap(
-          spacing: 8,
-          children: [
-            ChoiceChip(
-              label: Text(_t('المنشورات', 'Feed')),
-              selected: _feedSection == 'feed',
-              onSelected: (_) => setState(() => _feedSection = 'feed'),
-            ),
-            ChoiceChip(
-              label: Text(_t('العلاقات', 'Relations')),
-              selected: _feedSection == 'relations',
-              onSelected: (_) => setState(() => _feedSection = 'relations'),
-            ),
-            ChoiceChip(
-              label: Text(_t('الإشعارات', 'Alerts (${_notifications.length})')),
-              selected: _feedSection == 'alerts',
-              onSelected: (_) => setState(() => _feedSection = 'alerts'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (_feedSection == 'feed') ...[
+// ======================= FEED =======================
+
+class FeedTab extends StatefulWidget {
+  const FeedTab({super.key});
+  @override
+  State<FeedTab> createState() => _FeedTabState();
+}
+
+class _FeedTabState extends State<FeedTab> {
+  final _ctrl = TextEditingController();
+  List<Map<String, dynamic>> _posts = [];
+  Set<String> _liked = {};
+  String _visibility = 'all';
+  bool _loading = true;
+  String? _mediaUrl;
+  String _postType = 'text';
+  bool _uploading = false;
+
+  Future<void> _attach({required bool video, required bool camera}) async {
+    setState(() => _uploading = true);
+    try {
+      final url = await pickAndUpload(context, video: video, camera: camera);
+      if (url != null && mounted) {
+        setState(() {
+          _mediaUrl = url;
+          _postType = video ? 'video' : 'image';
+        });
+      }
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _addLocation() async {
+    final xy = await currentCoords(context);
+    if (xy != null) _ctrl.text = '${_ctrl.text} 📍 $xy'.trim();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await sb
+          .from('posts')
+          .select('*, profiles(name), post_likes(count)')
+          .order('created_at', ascending: false)
+          .limit(30);
+      final likes = await sb.from('post_likes').select('post_id').eq('user_id', sb.auth.currentUser!.id);
+      if (!mounted) return;
+      setState(() {
+        _posts = List<Map<String, dynamic>>.from(rows);
+        _liked = {for (final l in likes) '${l['post_id']}'};
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _post() async {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty && _mediaUrl == null) return;
+    try {
+      await sb.from('posts').insert({
+        'content': text,
+        'visibility': _visibility,
+        'media_url': _mediaUrl,
+        'post_type': _postType,
+      });
+      _ctrl.clear();
+      setState(() {
+        _mediaUrl = null;
+        _postType = 'text';
+      });
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _toggleLike(String id) async {
+    try {
+      if (_liked.contains(id)) {
+        await sb.from('post_likes').delete().eq('post_id', id).eq('user_id', sb.auth.currentUser!.id);
+      } else {
+        await sb.from('post_likes').insert({'post_id': id});
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
@@ -1243,217 +406,173 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextField(
-                    controller: _postCtrl,
+                    controller: _ctrl,
                     maxLines: 3,
-                    decoration: InputDecoration(
-                      hintText: _t('بماذا تفكر يا $_userName؟', 'What is on your mind, $_userName?'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _postMediaCtrl,
-                    decoration: InputDecoration(
-                      labelText: _t('رابط صورة أو فيديو (اختياري)', 'Image or video URL (optional)'),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Text(_t('الخصوصية:', 'Visibility:')),
-                      const SizedBox(width: 8),
-                      DropdownButton<String>(
-                        value: _postVisibility,
-                        items: [
-                          DropdownMenuItem(value: 'all', child: Text(_t('الكل', 'Public'))),
-                          DropdownMenuItem(value: 'friends', child: Text(_t('الأصدقاء', 'Friends'))),
-                        ],
-                        onChanged: (v) => setState(() => _postVisibility = v ?? 'all'),
-                      ),
-                    ],
+                    decoration: InputDecoration(hintText: t('بماذا تفكر؟', "What's on your mind?"), border: const OutlineInputBorder()),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
-                    runSpacing: 8,
+                    runSpacing: 4,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: () => _pickAndUploadMedia(isVideo: false),
-                        icon: const Icon(Icons.photo),
-                        label: Text(_t('رفع صورة', 'Upload Image')),
+                      OutlinedButton.icon(onPressed: _uploading ? null : () => _attach(video: false, camera: false), icon: const Icon(Icons.photo), label: Text(t('صورة', 'Photo'))),
+                      OutlinedButton.icon(onPressed: _uploading ? null : () => _attach(video: false, camera: true), icon: const Icon(Icons.photo_camera), label: Text(t('كاميرا', 'Camera'))),
+                      OutlinedButton.icon(onPressed: _uploading ? null : () => _attach(video: true, camera: false), icon: const Icon(Icons.videocam), label: Text(t('فيديو', 'Video'))),
+                      OutlinedButton.icon(onPressed: _addLocation, icon: const Icon(Icons.my_location), label: Text(t('موقعي', 'Location'))),
+                    ],
+                  ),
+                  if (_uploading) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
+                  if (_mediaUrl != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(children: [
+                        Icon(_postType == 'video' ? Icons.videocam : Icons.image, color: kGreen),
+                        const SizedBox(width: 6),
+                        Expanded(child: Text(t('تم إرفاق ملف', 'Media attached'))),
+                        IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() { _mediaUrl = null; _postType = 'text'; })),
+                      ]),
+                    ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      DropdownButton<String>(
+                        value: _visibility,
+                        items: [
+                          DropdownMenuItem(value: 'all', child: Text(t('الكل', 'Public'))),
+                          DropdownMenuItem(value: 'friends', child: Text(t('الأصدقاء', 'Friends'))),
+                        ],
+                        onChanged: (v) => setState(() => _visibility = v ?? 'all'),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: () => _pickAndUploadMedia(isVideo: true),
-                        icon: const Icon(Icons.videocam),
-                        label: Text(_t('رفع فيديو', 'Upload Video')),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final coords = await _getCurrentCoordinatesText();
-                          if (coords != null) {
-                            _postCtrl.text = '${_postCtrl.text} 📍 $coords'.trim();
-                          }
-                        },
-                        icon: const Icon(Icons.my_location),
-                        label: Text(_t('موقعي', 'Location')),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _createPost,
-                        icon: const Icon(Icons.send),
-                        label: Text(_t('نشر', 'Post')),
-                      ),
+                      const Spacer(),
+                      FilledButton.icon(onPressed: _post, icon: const Icon(Icons.send), label: Text(t('نشر', 'Post'))),
                     ],
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 8),
-          ..._posts.map((raw) {
-            final post = raw is Map ? raw : <String, dynamic>{};
-            final id = '${post['id'] ?? ''}';
-            final liked = _likedIds.contains(id);
-            final saved = _savedIds.contains(id);
-            final mediaUrl = '${post['media_url'] ?? ''}';
+          if (_loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+          if (!_loading && _posts.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(t('لا توجد منشورات بعد', 'No posts yet')))),
+          ..._posts.map((p) {
+            final id = '${p['id']}';
+            final liked = _liked.contains(id);
+            final name = (p['profiles'] as Map?)?['name'] ?? '';
+            final likes = (p['post_likes'] is List && (p['post_likes'] as List).isNotEmpty) ? (p['post_likes'] as List).first['count'] : 0;
             return Card(
-              margin: const EdgeInsets.only(bottom: 10),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${post['author_name'] ?? _userName}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    Text('$name', style: const TextStyle(fontWeight: FontWeight.bold)),
                     const SizedBox(height: 6),
-                    if ('${post['content'] ?? ''}'.isNotEmpty) Text('${post['content']}'),
-                    if (_isValidHttpUrl(mediaUrl)) ...[
+                    Text('${p['content'] ?? ''}'),
+                    if ('${p['media_url'] ?? ''}'.startsWith('http')) ...[
                       const SizedBox(height: 8),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Image.network(
-                          mediaUrl,
-                          height: 190,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Text(mediaUrl),
+                      if (p['post_type'] == 'video')
+                        Row(children: [const Icon(Icons.videocam), const SizedBox(width: 6), Expanded(child: SelectableText('${p['media_url']}'))])
+                      else
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.network('${p['media_url']}', height: 190, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image)),
                         ),
-                      ),
                     ],
                     const Divider(),
-                    Row(
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => setState(() {
-                            if (liked) {
-                              _likedIds.remove(id);
-                            } else {
-                              _likedIds.add(id);
-                            }
-                          }),
-                          icon: Icon(liked ? Icons.thumb_up : Icons.thumb_up_outlined),
-                          label: Text(_t('إعجاب', 'Like')),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => setState(() {
-                            if (saved) {
-                              _savedIds.remove(id);
-                            } else {
-                              _savedIds.add(id);
-                            }
-                          }),
-                          icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
-                          label: Text(_t('حفظ', 'Save')),
-                        ),
-                      ],
+                    TextButton.icon(
+                      onPressed: () => _toggleLike(id),
+                      icon: Icon(liked ? Icons.thumb_up : Icons.thumb_up_outlined),
+                      label: Text('${t('إعجاب', 'Like')} ($likes)'),
                     ),
                   ],
                 ),
               ),
             );
           }),
-        ] else if (_feedSection == 'relations') ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: [
-                  TextField(
-                    controller: _friendNameCtrl,
-                    decoration: InputDecoration(labelText: _t('الاسم', 'Name'), border: const OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _friendPhoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: InputDecoration(labelText: _t('رقم الهاتف', 'Phone'), border: const OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _pickContactIntoFriendFields,
-                        icon: const Icon(Icons.contacts),
-                        label: Text(_t('من جهات الاتصال', 'From Contacts')),
-                      ),
-                      FilledButton(onPressed: _addRelation, child: Text(_t('إضافة', 'Add'))),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          ..._relations.map((r) => Card(
-                child: ListTile(
-                  leading: const Icon(Icons.person),
-                  title: Text('${r['friend_name'] ?? ''}'),
-                  subtitle: Text('${r['friend_phone'] ?? ''}'),
-                ),
-              )),
-        ] else ...[
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(_t('إرسال بلاغ للإدارة', 'Send Admin Report'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _reportTitleCtrl,
-                    decoration: InputDecoration(labelText: _t('عنوان البلاغ', 'Report title'), border: const OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _reportDetailsCtrl,
-                    decoration: InputDecoration(labelText: _t('تفاصيل البلاغ', 'Report details'), border: const OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 8),
-                  FilledButton.tonal(onPressed: _submitAdminReport, child: Text(_t('إرسال بلاغ', 'Submit Report'))),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          ..._notifications.map((n) => Card(child: ListTile(leading: const Icon(Icons.notifications), title: Text(n)))),
-          if (_adminReports.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(_t('بلاغات الإدارة', 'Admin Reports'), style: const TextStyle(fontWeight: FontWeight.bold)),
-            ..._adminReports.map(
-              (rep) => Card(
-                child: ListTile(
-                  title: Text('${rep['title'] ?? rep['id'] ?? ''}'),
-                  subtitle: Text('${rep['details'] ?? ''}'),
-                ),
-              ),
-            ),
-          ],
         ],
-      ],
+      ),
     );
   }
+}
 
-  Widget _buildChatTab() {
+// ======================= CHAT =======================
+
+class ChatTab extends StatefulWidget {
+  const ChatTab({super.key});
+  @override
+  State<ChatTab> createState() => _ChatTabState();
+}
+
+class _ChatTabState extends State<ChatTab> {
+  final _title = TextEditingController();
+  final _member = TextEditingController();
+  final _msg = TextEditingController();
+  List<Map<String, dynamic>> _rooms = [];
+  String? _active;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRooms();
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _member.dispose();
+    _msg.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadRooms() async {
+    try {
+      final rows = await sb.from('chat_rooms').select().order('created_at', ascending: false);
+      if (!mounted) return;
+      setState(() {
+        _rooms = List<Map<String, dynamic>>.from(rows);
+        _active ??= _rooms.isNotEmpty ? '${_rooms.first['id']}' : null;
+      });
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _createRoom() async {
+    final title = _title.text.trim();
+    if (title.isEmpty) return;
+    try {
+      final room = await sb.from('chat_rooms').insert({'title': title}).select().single();
+      final ph = _member.text.trim();
+      if (ph.isNotEmpty) {
+        final p = await sb.from('profiles').select('id').eq('phone', normPhone(ph)).maybeSingle();
+        if (p == null) {
+          if (mounted) snack(context, t('رقم الهاتف غير مسجل في التطبيق', 'That phone is not registered'), err: true);
+        } else {
+          await sb.from('room_members').insert({'room_id': room['id'], 'user_id': p['id']});
+        }
+      }
+      _title.clear();
+      _member.clear();
+      _active = '${room['id']}';
+      await _loadRooms();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _send() async {
+    final text = _msg.text.trim();
+    if (text.isEmpty || _active == null) return;
+    try {
+      await sb.from('chat_messages').insert({'room_id': _active, 'body': text});
+      _msg.clear();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = sb.auth.currentUser!.id;
     return Column(
       children: [
         Card(
@@ -1462,495 +581,670 @@ class _EgMasrHomeScreenState extends State<EgMasrHomeScreen> {
             padding: const EdgeInsets.all(12),
             child: Column(
               children: [
-                TextField(
-                  controller: _roomTitleCtrl,
-                  decoration: InputDecoration(labelText: _t('اسم غرفة أو محادثة جديدة', 'New room or chat title'), border: const OutlineInputBorder()),
-                ),
+                TextField(controller: _title, decoration: InputDecoration(labelText: t('اسم محادثة جديدة', 'New chat title'), border: const OutlineInputBorder())),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: _roomMembersCtrl,
-                  decoration: InputDecoration(labelText: _t('أرقام الأعضاء (اختياري)', 'Members phones (optional)'), border: const OutlineInputBorder()),
-                ),
+                Row(children: [
+                  Expanded(child: TextField(controller: _member, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف العضو (اختياري)', 'Member phone (optional)'), border: const OutlineInputBorder()))),
+                  IconButton(
+                    icon: const Icon(Icons.contacts),
+                    tooltip: t('من جهات الاتصال', 'From contacts'),
+                    onPressed: () async {
+                      final ph = await pickContactPhone(context);
+                      if (ph != null) _member.text = ph;
+                    },
+                  ),
+                ]),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    DropdownButton<String>(
-                      value: _roomType,
-                      items: [
-                        DropdownMenuItem(value: 'direct', child: Text(_t('مباشرة', 'Direct'))),
-                        DropdownMenuItem(value: 'group', child: Text(_t('مجموعة', 'Group'))),
-                      ],
-                      onChanged: (v) => setState(() => _roomType = v ?? 'direct'),
-                    ),
-                    const Spacer(),
-                    FilledButton(onPressed: _createRoom, child: Text(_t('إنشاء غرفة', 'Create Room'))),
-                  ],
-                ),
+                Align(alignment: AlignmentDirectional.centerEnd, child: FilledButton(onPressed: _createRoom, child: Text(t('إنشاء', 'Create')))),
               ],
             ),
           ),
         ),
         SizedBox(
           height: 44,
-          child: ListView.builder(
+          child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: _rooms.length,
-            itemBuilder: (_, i) {
-              final room = _rooms[i];
-              final id = '${room['id']}';
-              final selected = id == _activeRoomId;
+            children: _rooms.map((r) {
+              final id = '${r['id']}';
               return Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: ChoiceChip(
-                  label: Text('${room['title'] ?? id}'),
-                  selected: selected,
-                  onSelected: (_) => _openRoom(id),
-                ),
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: ChoiceChip(label: Text('${r['title']}'), selected: id == _active, onSelected: (_) => setState(() => _active = id)),
               );
-            },
+            }).toList(),
           ),
         ),
-        const SizedBox(height: 8),
         Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: _messages.length,
-            itemBuilder: (_, i) {
-              final m = _messages[i];
-              final isMine = _normalizeLookup('${m['sender_phone'] ?? ''}') == _normalizeLookup(_userPhone);
-              return Align(
-                alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-                child: Card(
-                  color: isMine ? _fbBlue.withValues(alpha: 0.12) : Colors.white,
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('${m['sender_name'] ?? m['sender_phone'] ?? ''}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 2),
-                        Text('${m['body'] ?? ''}'),
-                      ],
-                    ),
-                  ),
+          child: _active == null
+              ? Center(child: Text(t('أنشئ محادثة للبدء', 'Create a chat to start')))
+              : StreamBuilder<List<Map<String, dynamic>>>(
+                  key: ValueKey(_active),
+                  stream: sb.from('chat_messages').stream(primaryKey: ['id']).eq('room_id', _active!).order('created_at'),
+                  builder: (_, snap) {
+                    final msgs = snap.data ?? [];
+                    return ListView.builder(
+                      padding: const EdgeInsets.all(12),
+                      itemCount: msgs.length,
+                      itemBuilder: (_, i) {
+                        final m = msgs[i];
+                        final mine = m['sender_id'] == me;
+                        return Align(
+                          alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(vertical: 3),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: mine ? kBlue.withValues(alpha: 0.15) : Colors.white, borderRadius: BorderRadius.circular(12)),
+                            child: Text('${m['body'] ?? ''}'),
+                          ),
+                        );
+                      },
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
         Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
-              Expanded(
-                child: TextField(
-                  controller: _chatMsgCtrl,
-                  decoration: InputDecoration(hintText: _t('اكتب رسالة...', 'Type a message...'), border: const OutlineInputBorder()),
-                ),
-              ),
+              Expanded(child: TextField(controller: _msg, onSubmitted: (_) => _send(), decoration: InputDecoration(hintText: t('اكتب رسالة...', 'Type a message...'), border: const OutlineInputBorder()))),
               const SizedBox(width: 8),
-              IconButton.filled(onPressed: _sendChatMessage, icon: const Icon(Icons.send)),
+              IconButton.filled(onPressed: _send, icon: const Icon(Icons.send)),
             ],
           ),
         ),
       ],
     );
   }
+}
 
-  Widget _buildServicesTab() {
-    final filteredVenues = _venueCatFilter == 'all'
-        ? _venues
-        : _venues.where((v) => v['category'] == _venueCatFilter).toList();
+// ======================= SERVICES GRID =======================
 
+class ServicesTab extends StatefulWidget {
+  const ServicesTab({super.key});
+  @override
+  State<ServicesTab> createState() => _ServicesTabState();
+}
+
+class _ServicesTabState extends State<ServicesTab> {
+  double? _balance;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBalance();
+  }
+
+  Future<void> _loadBalance() async {
+    try {
+      final w = await sb.from('wallets').select('balance').maybeSingle();
+      if (mounted) setState(() => _balance = (w?['balance'] as num?)?.toDouble());
+    } catch (_) {}
+  }
+
+  Future<void> _open(Widget screen) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    _loadBalance();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tiles = <_Tile>[
+      _Tile(Icons.account_balance_wallet, t('المحفظة', 'Wallet'), () => _open(const WalletScreen())),
+      _Tile(Icons.local_taxi, t('مشاوير', 'Rides'), () => _open(const RidesScreen())),
+      _Tile(Icons.directions_bus, t('متابعة الباص', 'Bus'), () => _open(const BusScreen())),
+      _Tile(Icons.receipt_long, t('الفواتير', 'Bills'), () => _open(const BillsScreen())),
+      _Tile(Icons.account_balance, t('خدمات حكومية', 'Government'), () => _open(const GovScreen())),
+      _Tile(Icons.hotel, t('حجوزات', 'Bookings'), () => _open(const BookingsScreen())),
+    ];
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
         Card(
-          color: _green,
+          color: kGreen,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_t('رصيد المحفظة', 'Wallet Balance'), style: const TextStyle(color: Colors.white70)),
-                Text(
-                  '${_balance.toStringAsFixed(2)} ${_t("ج.م", "EGP")}',
-                  style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 4),
-                Text('QR: $_uniqueQrCode', style: const TextStyle(color: Colors.white)),
-                const SizedBox(height: 4),
-                Text(
-                  '${_t("الحد اليومي", "Daily")}: ${_dailyLimit.toStringAsFixed(0)} | ${_t("الحد الشهري", "Monthly")}: ${_monthlyLimit.toStringAsFixed(0)}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
+                Text(t('رصيد المحفظة (تجريبي)', 'Wallet balance (demo)'), style: const TextStyle(color: Colors.white70)),
+                Text(_balance == null ? '...' : '${_balance!.toStringAsFixed(2)} ${t('ج.م', 'EGP')}', style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold)),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('شحن وتحويل الرصيد', 'Top-up & Transfer'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _topupAmtCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('مبلغ الشحن', 'Top-up amount'), border: const OutlineInputBorder()),
+        const SizedBox(height: 12),
+        GridView.count(
+          crossAxisCount: 3,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          children: tiles
+              .map((x) => InkWell(
+                    onTap: x.onTap,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Card(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(x.icon, size: 34, color: kBlue),
+                          const SizedBox(height: 8),
+                          Text(x.label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(onPressed: _topUpWallet, child: Text(_t('شحن', 'Top Up'))),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _transferTargetCtrl,
-                  decoration: InputDecoration(labelText: _t('رقم المستلم أو كود QR', 'Recipient phone or QR'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _transferPinCtrl,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: _t('الرقم السري للتأكيد (اختياري)', 'PIN to confirm (optional)'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _transferAmtCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('مبلغ التحويل', 'Transfer amount'), border: const OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    DropdownButton<String>(
-                      value: _transferMode,
-                      items: const [
-                        DropdownMenuItem(value: 'qr', child: Text('QR')),
-                        DropdownMenuItem(value: 'phone', child: Text('Phone')),
-                      ],
-                      onChanged: (v) => setState(() => _transferMode = v ?? 'qr'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(onPressed: _sendTransfer, child: Text(_t('تحويل', 'Send'))),
-                  ],
-                ),
-                ..._transactions.take(5).map((tx) => ListTile(
-                      dense: true,
-                      title: Text('${tx['note'] ?? tx['type'] ?? ''}'),
-                      trailing: Text('${tx['amount'] ?? ''}'),
-                    )),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('المشاوير ومتابعة الباصات', 'Rides & Bus Tracking'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _pickupCtrl,
-                  decoration: InputDecoration(labelText: _t('نقطة الانطلاق', 'Pickup'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _dropoffCtrl,
-                  decoration: InputDecoration(labelText: _t('الوجهة', 'Dropoff'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _agreedPriceCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('السعر المتفق عليه', 'Agreed price'), border: const OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    DropdownButton<String>(
-                      value: _rideType,
-                      items: [
-                        DropdownMenuItem(value: 'motorcycle', child: Text(_t('موتوسيكل', 'Moto'))),
-                        DropdownMenuItem(value: 'car', child: Text(_t('سيارة', 'Car'))),
-                      ],
-                      onChanged: (v) => setState(() => _rideType = v ?? 'motorcycle'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(onPressed: _createRide, child: Text(_t('طلب مشوار', 'Book Ride'))),
-                  ],
-                ),
-                ..._rides.take(3).map((rd) => ListTile(
-                      dense: true,
-                      title: Text('${rd['pickup'] ?? ''} -> ${rd['dropoff'] ?? ''}'),
-                      subtitle: Text('${rd['agreed_price'] ?? ''} ${_t("ج.م", "EGP")} (${rd['status'] ?? ''})'),
-                    )),
-                const Divider(height: 20),
-                TextField(
-                  controller: _busCodeCtrl,
-                  decoration: InputDecoration(labelText: _t('كود الباص', 'Bus Code'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _busRouteCtrl,
-                  decoration: InputDecoration(labelText: _t('خط السير', 'Route Name'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                FilledButton.tonal(onPressed: _trackOrAddBusRoute, child: Text(_t('متابعة / إضافة خط باص', 'Track / Add Bus Route'))),
-                ..._busRoutes.take(4).map((b) => ListTile(
-                      dense: true,
-                      title: Text('${b['bus_code'] ?? ''} — ${b['route_name'] ?? ''}'),
-                      subtitle: Text('${b['current_stop'] ?? ''} (${b['status'] ?? ''})'),
-                    )),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('الفواتير والخدمات الحكومية', 'Bills & Gov Services'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _billSubscriberCtrl,
-                  decoration: InputDecoration(labelText: _t('رقم المشترك / العداد', 'Subscriber code'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _billAmountCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('قيمة الفاتورة', 'Bill amount'), border: const OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    DropdownButton<String>(
-                      value: _billType,
-                      items: [
-                        DropdownMenuItem(value: 'electricity', child: Text(_t('كهرباء', 'Electric'))),
-                        DropdownMenuItem(value: 'water', child: Text(_t('مياه', 'Water'))),
-                        DropdownMenuItem(value: 'gas', child: Text(_t('غاز', 'Gas'))),
-                      ],
-                      onChanged: (v) => setState(() => _billType = v ?? 'electricity'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(onPressed: _payBill, child: Text(_t('سداد', 'Pay'))),
-                  ],
-                ),
-                ..._billPayments.take(3).map((bp) => ListTile(
-                      dense: true,
-                      title: Text('${bp['bill_type'] ?? ''} — ${bp['subscriber_code'] ?? ''}'),
-                      trailing: Text('${bp['amount'] ?? ''}'),
-                    )),
-                const Divider(height: 20),
-                TextField(
-                  controller: _govRefCtrl,
-                  decoration: InputDecoration(labelText: _t('رقم المرجع الحكومي', 'Gov reference'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _govDetailsCtrl,
-                  decoration: InputDecoration(labelText: _t('تفاصيل الخدمة المطلوبة', 'Service details'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    DropdownButton<String>(
-                      value: _govServiceType,
-                      items: [
-                        DropdownMenuItem(value: 'civil_record', child: Text(_t('أحوال مدنية', 'Civil'))),
-                        DropdownMenuItem(value: 'traffic', child: Text(_t('مرور', 'Traffic'))),
-                      ],
-                      onChanged: (v) => setState(() => _govServiceType = v ?? 'civil_record'),
-                    ),
-                    const Spacer(),
-                    FilledButton.tonal(onPressed: _submitGovRequest, child: Text(_t('إرسال طلب حكومي', 'Submit Gov Request'))),
-                  ],
-                ),
-                ..._govRequests.take(3).map((gr) => ListTile(
-                      dense: true,
-                      title: Text('${gr['service_type'] ?? ''} — ${gr['reference_code'] ?? ''}'),
-                      subtitle: Text('${gr['details'] ?? ''} (${gr['status'] ?? ''})'),
-                    )),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('حجز الفنادق والمطاعم والكافيهات', 'Hotels, Restaurants & Cafes'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ChoiceChip(label: Text(_t('الكل', 'All')), selected: _venueCatFilter == 'all', onSelected: (_) => setState(() => _venueCatFilter = 'all')),
-                    ChoiceChip(label: Text(_t('فنادق', 'Hotels')), selected: _venueCatFilter == 'hotel', onSelected: (_) => setState(() => _venueCatFilter = 'hotel')),
-                    ChoiceChip(label: Text(_t('مطاعم', 'Restaurants')), selected: _venueCatFilter == 'restaurant', onSelected: (_) => setState(() => _venueCatFilter = 'restaurant')),
-                    ChoiceChip(label: Text(_t('كافيهات', 'Cafes')), selected: _venueCatFilter == 'cafe', onSelected: (_) => setState(() => _venueCatFilter = 'cafe')),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _bookingDateCtrl,
-                        decoration: InputDecoration(labelText: _t('التاريخ', 'Date'), border: const OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 90,
-                      child: TextField(
-                        controller: _bookingGuestsCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('الأفراد', 'Guests'), border: const OutlineInputBorder()),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ...filteredVenues.map((v) => ListTile(
-                      title: Text('${_isAr ? v['name_ar'] : v['name_en']}'),
-                      subtitle: Text('${_isAr ? v['offer_ar'] : v['offer_en']} — ${v['price']} ${_t("ج.م", "EGP")}'),
-                      trailing: FilledButton(
-                        onPressed: () => _createBooking(Map<String, dynamic>.from(v)),
-                        child: Text(_t('احجز', 'Book')),
-                      ),
-                    )),
-                if (_bookings.isNotEmpty) ...[
-                  const Divider(),
-                  ..._bookings.take(3).map((bk) => ListTile(
-                        dense: true,
-                        title: Text('${bk['venue_name'] ?? ''}'),
-                        subtitle: Text('${bk['booking_date'] ?? ''} — ${_t("الأفراد", "Guests")}: ${bk['guests'] ?? 1}'),
-                      )),
-                ],
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(_t('إعدادات الحساب والأمان والخصوصية', 'Account, Security & Privacy'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _regNameCtrl,
-                  decoration: InputDecoration(labelText: _t('الاسم الكامل', 'Full Name'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _regPhoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: InputDecoration(labelText: _t('رقم الهاتف', 'Phone Number'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _bioCtrl,
-                  decoration: InputDecoration(labelText: _t('النبذة التعريفية', 'Bio'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _regBankCtrl,
-                  decoration: InputDecoration(labelText: _t('الحساب البنكي / IBAN', 'Bank Account / IBAN'), border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _dailyLimCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('الحد اليومي', 'Daily Limit'), border: const OutlineInputBorder()),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _monthlyLimCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(labelText: _t('الحد الشهري', 'Monthly Limit'), border: const OutlineInputBorder()),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _regPinCtrl,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(labelText: _t('تغيير الرقم السري (اتركه فارغاً للإبقاء)', 'New PIN (leave blank to keep)'), border: const OutlineInputBorder()),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_t('السماح برسائل غير الأصدقاء', 'Allow messages from non-friends')),
-                  value: _allowNonFriendMessages,
-                  onChanged: (v) async {
-                    setState(() => _allowNonFriendMessages = v);
-                    await _saveLocalPreferences();
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_t('إشعارات التحويلات والمحفظة', 'Transfer & wallet alerts')),
-                  value: _notifyTransfers,
-                  onChanged: (v) async {
-                    setState(() => _notifyTransfers = v);
-                    await _saveLocalPreferences();
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(_t('إشعارات المشاوير والباصات', 'Rides & bus alerts')),
-                  value: _notifyTrips,
-                  onChanged: (v) async {
-                    setState(() => _notifyTrips = v);
-                    await _saveLocalPreferences();
-                  },
-                ),
-                const SizedBox(height: 8),
-                FilledButton.icon(
-                  onPressed: _saveAccountAndSecurity,
-                  icon: const Icon(Icons.save),
-                  label: Text(_t('حفظ إعدادات الحساب والأمان', 'Save Account & Security')),
-                ),
-              ],
-            ),
-          ),
+                  ))
+              .toList(),
         ),
       ],
+    );
+  }
+}
+
+class _Tile {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  _Tile(this.icon, this.label, this.onTap);
+}
+
+// ======================= WALLET =======================
+
+class WalletScreen extends StatefulWidget {
+  const WalletScreen({super.key});
+  @override
+  State<WalletScreen> createState() => _WalletScreenState();
+}
+
+class _WalletScreenState extends State<WalletScreen> {
+  final _topup = TextEditingController(text: '100');
+  final _to = TextEditingController();
+  final _amt = TextEditingController(text: '50');
+  Map<String, dynamic>? _w;
+  List<Map<String, dynamic>> _tx = [];
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _topup.dispose();
+    _to.dispose();
+    _amt.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final w = await sb.from('wallets').select().maybeSingle();
+      final tx = await sb.from('wallet_transactions').select().order('created_at', ascending: false).limit(20);
+      if (!mounted) return;
+      setState(() {
+        _w = w;
+        _tx = List<Map<String, dynamic>>.from(tx);
+      });
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _run(Future<void> Function() action, String okMsg) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+      if (mounted) snack(context, okMsg);
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bal = (_w?['balance'] as num?)?.toDouble() ?? 0;
+    return Scaffold(
+      appBar: AppBar(title: Text(t('المحفظة', 'Wallet'))),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Card(
+            color: kGreen,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t('الرصيد', 'Balance'), style: const TextStyle(color: Colors.white70)),
+                  Text('${bal.toStringAsFixed(2)} ${t('ج.م', 'EGP')}', style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text('QR: ${_w?['qr_code'] ?? ''}', style: const TextStyle(color: Colors.white)),
+                ],
+              ),
+            ),
+          ),
+          Card(
+            color: Colors.amber.shade100,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text(t('نسخة تجريبية: الأموال هنا وهمية ولا يوجد ربط ببنك أو محفظة حقيقية.', 'Demo version: money here is fake; no real bank or wallet is connected.')),
+            ),
+          ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(child: TextField(controller: _topup, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('شحن تجريبي (حتى 1000)', 'Demo top-up (max 1000)'), border: const OutlineInputBorder()))),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _busy ? null : () => _run(() async {
+                      final a = double.tryParse(_topup.text.trim()) ?? 0;
+                      await sb.rpc('demo_topup', params: {'p_amount': a});
+                    }, t('تم الشحن التجريبي', 'Demo top-up done')),
+                    child: Text(t('شحن', 'Top up')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(t('تحويل لمستخدم آخر', 'Send to another user'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(child: TextField(controller: _to, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف المستلم (مسجل في التطبيق)', 'Recipient phone (registered)'), border: const OutlineInputBorder()))),
+                    IconButton(
+                      icon: const Icon(Icons.contacts),
+                      tooltip: t('من جهات الاتصال', 'From contacts'),
+                      onPressed: () async {
+                        final ph = await pickContactPhone(context);
+                        if (ph != null) _to.text = ph;
+                      },
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: TextField(controller: _amt, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('المبلغ', 'Amount'), border: const OutlineInputBorder()))),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: _busy ? null : () => _run(() async {
+                          final a = double.tryParse(_amt.text.trim()) ?? 0;
+                          await sb.rpc('transfer_money', params: {'p_to_phone': normPhone(_to.text), 'p_amount': a});
+                          _to.clear();
+                        }, t('تم التحويل', 'Transfer sent')),
+                        child: Text(t('تحويل', 'Send')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Text(t('آخر العمليات', 'Recent activity'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          ..._tx.map((x) {
+            final out = x['type'] == 'transfer_out';
+            return ListTile(
+              dense: true,
+              leading: Icon(out ? Icons.arrow_upward : Icons.arrow_downward, color: out ? Colors.red : Colors.green),
+              title: Text('${x['type']}'),
+              trailing: Text('${out ? '-' : '+'}${x['amount']}'),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+// ======================= GENERIC FORM + LIST SERVICE =======================
+
+class FieldDef {
+  final String key, ar, en;
+  final bool number;
+  final List<List<String>>? options; // [value, ar, en]
+  const FieldDef(this.key, this.ar, this.en, {this.number = false, this.options});
+}
+
+class SimpleServiceScreen extends StatefulWidget {
+  final String titleAr, titleEn, table, orderBy, noteAr, noteEn;
+  final List<FieldDef> fields;
+  final Map<String, dynamic> fixed;
+  final String Function(Map<String, dynamic>) titleOf, subtitleOf;
+
+  const SimpleServiceScreen({
+    super.key,
+    required this.titleAr,
+    required this.titleEn,
+    required this.table,
+    required this.fields,
+    required this.titleOf,
+    required this.subtitleOf,
+    this.fixed = const {},
+    this.orderBy = 'created_at',
+    this.noteAr = '',
+    this.noteEn = '',
+  });
+
+  @override
+  State<SimpleServiceScreen> createState() => _SimpleServiceScreenState();
+}
+
+class _SimpleServiceScreenState extends State<SimpleServiceScreen> {
+  late final Map<String, TextEditingController> _c;
+  late final Map<String, String> _sel;
+  List<Map<String, dynamic>> _rows = [];
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = {for (final f in widget.fields) if (f.options == null) f.key: TextEditingController()};
+    _sel = {for (final f in widget.fields) if (f.options != null) f.key: f.options!.first[0]};
+    _load();
+  }
+
+  @override
+  void dispose() {
+    for (final c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await sb.from(widget.table).select().order(widget.orderBy, ascending: false).limit(20);
+      if (mounted) setState(() => _rows = List<Map<String, dynamic>>.from(rows));
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final data = <String, dynamic>{...widget.fixed};
+    for (final f in widget.fields) {
+      final v = f.options != null ? _sel[f.key]! : _c[f.key]!.text.trim();
+      if (v.isEmpty) {
+        snack(context, t('أكمل كل الحقول', 'Fill in all fields'), err: true);
+        return;
+      }
+      if (f.number) {
+        final n = double.tryParse(v);
+        if (n == null || n <= 0) {
+          snack(context, t('أدخل رقماً صحيحاً', 'Enter a valid number'), err: true);
+          return;
+        }
+        data[f.key] = n;
+      } else {
+        data[f.key] = v;
+      }
+    }
+    setState(() => _busy = true);
+    try {
+      await sb.from(widget.table).insert(data);
+      for (final c in _c.values) {
+        c.clear();
+      }
+      if (mounted) snack(context, t('تم الحفظ', 'Saved'));
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(t(widget.titleAr, widget.titleEn))),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          if (widget.noteAr.isNotEmpty)
+            Card(color: Colors.amber.shade100, child: Padding(padding: const EdgeInsets.all(10), child: Text(t(widget.noteAr, widget.noteEn)))),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final f in widget.fields) ...[
+                    if (f.options != null)
+                      DropdownButtonFormField<String>(
+                        value: _sel[f.key],
+                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
+                        items: f.options!.map((o) => DropdownMenuItem(value: o[0], child: Text(t(o[1], o[2])))).toList(),
+                        onChanged: (v) => setState(() => _sel[f.key] = v ?? _sel[f.key]!),
+                      )
+                    else
+                      TextField(
+                        controller: _c[f.key],
+                        keyboardType: f.number ? TextInputType.number : TextInputType.text,
+                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
+                      ),
+                    const SizedBox(height: 8),
+                  ],
+                  FilledButton(onPressed: _busy ? null : _submit, child: Text(t('إرسال', 'Submit'))),
+                ],
+              ),
+            ),
+          ),
+          ..._rows.map((r) => Card(child: ListTile(title: Text(widget.titleOf(r)), subtitle: Text(widget.subtitleOf(r))))),
+        ],
+      ),
+    );
+  }
+}
+
+class RidesScreen extends StatelessWidget {
+  const RidesScreen({super.key});
+  @override
+  Widget build(BuildContext context) => SimpleServiceScreen(
+        titleAr: 'المشاوير',
+        titleEn: 'Rides',
+        table: 'rides',
+        noteAr: 'تجريبي: الطلب يُسجَّل فقط، ولا يوجد سائقون أو مطابقة بعد.',
+        noteEn: 'Demo: requests are only recorded; no drivers or matching yet.',
+        fields: const [
+          FieldDef('ride_type', 'نوع المركبة', 'Vehicle', options: [
+            ['car', 'سيارة', 'Car'],
+            ['motorcycle', 'موتوسيكل', 'Motorcycle'],
+          ]),
+          FieldDef('pickup', 'نقطة الانطلاق', 'Pickup'),
+          FieldDef('dropoff', 'الوجهة', 'Dropoff'),
+          FieldDef('agreed_price', 'السعر المتفق عليه', 'Agreed price', number: true),
+        ],
+        titleOf: (r) => '${r['pickup']} → ${r['dropoff']}',
+        subtitleOf: (r) => '${r['agreed_price']} ${t('ج.م', 'EGP')} (${r['status']})',
+      );
+}
+
+class BusScreen extends StatelessWidget {
+  const BusScreen({super.key});
+  @override
+  Widget build(BuildContext context) => SimpleServiceScreen(
+        titleAr: 'متابعة الباص',
+        titleEn: 'Bus tracking',
+        table: 'bus_routes',
+        orderBy: 'updated_at',
+        fixed: const {'status': 'en_route'},
+        noteAr: 'تجريبي: بيانات الباص تُدخل يدوياً، التتبع بالـ GPS على الخريطة قادم.',
+        noteEn: 'Demo: bus data is entered manually; live GPS map is coming.',
+        fields: const [
+          FieldDef('bus_code', 'كود الباص', 'Bus code'),
+          FieldDef('route_name', 'خط السير', 'Route'),
+          FieldDef('current_stop', 'المحطة الحالية', 'Current stop'),
+          FieldDef('eta_minutes', 'الوصول بعد (دقيقة)', 'ETA (minutes)', number: true),
+        ],
+        titleOf: (r) => '${r['bus_code']} — ${r['route_name']}',
+        subtitleOf: (r) => '${r['current_stop']} · ETA ${r['eta_minutes']} min',
+      );
+}
+
+class BillsScreen extends StatelessWidget {
+  const BillsScreen({super.key});
+  @override
+  Widget build(BuildContext context) => SimpleServiceScreen(
+        titleAr: 'الفواتير',
+        titleEn: 'Bills',
+        table: 'bill_payments',
+        noteAr: 'تجريبي: الفاتورة تُسجَّل فقط ولا يتم سداد فعلي.',
+        noteEn: 'Demo: bills are only recorded; no real payment happens.',
+        fields: const [
+          FieldDef('bill_type', 'نوع الفاتورة', 'Bill type', options: [
+            ['electricity', 'كهرباء', 'Electricity'],
+            ['water', 'مياه', 'Water'],
+            ['gas', 'غاز', 'Gas'],
+          ]),
+          FieldDef('subscriber_code', 'رقم المشترك / العداد', 'Subscriber code'),
+          FieldDef('amount', 'القيمة', 'Amount', number: true),
+        ],
+        titleOf: (r) => '${r['bill_type']} — ${r['subscriber_code']}',
+        subtitleOf: (r) => '${r['amount']} ${t('ج.م', 'EGP')} (${r['status']})',
+      );
+}
+
+class GovScreen extends StatelessWidget {
+  const GovScreen({super.key});
+  @override
+  Widget build(BuildContext context) => SimpleServiceScreen(
+        titleAr: 'خدمات حكومية',
+        titleEn: 'Government services',
+        table: 'gov_requests',
+        noteAr: 'تجريبي: الطلب مسودة داخل التطبيق فقط وغير مرسل لأي جهة حكومية.',
+        noteEn: 'Demo: requests are drafts inside the app only, not sent to any agency.',
+        fields: const [
+          FieldDef('service_type', 'نوع الخدمة', 'Service', options: [
+            ['civil_record', 'أحوال مدنية', 'Civil records'],
+            ['traffic', 'مرور', 'Traffic'],
+          ]),
+          FieldDef('reference_code', 'رقم المرجع', 'Reference number'),
+          FieldDef('details', 'التفاصيل', 'Details'),
+        ],
+        titleOf: (r) => '${r['service_type']} — ${r['reference_code']}',
+        subtitleOf: (r) => '${r['details']} (${r['status']})',
+      );
+}
+
+// ======================= BOOKINGS =======================
+
+class BookingsScreen extends StatefulWidget {
+  const BookingsScreen({super.key});
+  @override
+  State<BookingsScreen> createState() => _BookingsScreenState();
+}
+
+class _BookingsScreenState extends State<BookingsScreen> {
+  List<Map<String, dynamic>> _venues = [];
+  List<Map<String, dynamic>> _bookings = [];
+  DateTime _date = DateTime.now().add(const Duration(days: 1));
+  final _guests = TextEditingController(text: '2');
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _guests.dispose();
+    super.dispose();
+  }
+
+  String get _dateStr => '${_date.year}-${_date.month.toString().padLeft(2, '0')}-${_date.day.toString().padLeft(2, '0')}';
+
+  Future<void> _load() async {
+    try {
+      final v = await sb.from('venues').select();
+      final b = await sb.from('bookings').select('*, venues(name_ar,name_en)').order('created_at', ascending: false).limit(15);
+      if (!mounted) return;
+      setState(() {
+        _venues = List<Map<String, dynamic>>.from(v);
+        _bookings = List<Map<String, dynamic>>.from(b);
+      });
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _book(String venueId) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await sb.from('bookings').insert({
+        'venue_id': venueId,
+        'booking_date': _dateStr,
+        'guests': int.tryParse(_guests.text.trim()) ?? 1,
+      });
+      if (mounted) snack(context, t('تم إرسال طلب الحجز', 'Booking request sent'));
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(t('حجوزات', 'Bookings'))),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.calendar_today),
+                    label: Text(_dateStr),
+                    onPressed: () async {
+                      final d = await showDatePicker(context: context, initialDate: _date, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 365)));
+                      if (d != null) setState(() => _date = d);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(width: 90, child: TextField(controller: _guests, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الأفراد', 'Guests'), border: const OutlineInputBorder()))),
+                ],
+              ),
+            ),
+          ),
+          ..._venues.map((v) => Card(
+                child: ListTile(
+                  title: Text('${t(v['name_ar'] ?? '', v['name_en'] ?? '')}'),
+                  subtitle: Text('${t(v['offer_ar'] ?? '', v['offer_en'] ?? '')} — ${v['price']} ${t('ج.م', 'EGP')}'),
+                  trailing: FilledButton(onPressed: _busy ? null : () => _book('${v['id']}'), child: Text(t('احجز', 'Book'))),
+                ),
+              )),
+          if (_bookings.isNotEmpty) Text(t('حجوزاتي', 'My bookings'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          ..._bookings.map((b) {
+            final venue = b['venues'] as Map?;
+            return ListTile(
+              dense: true,
+              title: Text('${t(venue?['name_ar'] ?? '', venue?['name_en'] ?? '')}'),
+              subtitle: Text('${b['booking_date']} · ${t('الأفراد', 'Guests')}: ${b['guests']} (${b['status']})'),
+            );
+          }),
+        ],
+      ),
     );
   }
 }
