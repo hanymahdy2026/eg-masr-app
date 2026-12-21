@@ -1,11 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart' show FlutterMap, MapOptions, TileLayer, MarkerLayer, Marker;
-import 'package:latlong2/latlong.dart' show LatLng;
 import 'package:flutter_contacts/flutter_contacts.dart';
+import 'package:flutter_map/flutter_map.dart'
+    show FlutterMap, MapController, MapOptions, Marker, MarkerLayer, TileLayer;
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:latlong2/latlong.dart' show LatLng;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -16,6 +17,8 @@ const Color kBlue = Color(0xFF1877F2);
 const Color kGreen = Color(0xFF006A4E);
 
 SupabaseClient get sb => Supabase.instance.client;
+String? get currentUid => sb.auth.currentUser?.id;
+
 final ValueNotifier<bool> isAr = ValueNotifier<bool>(true);
 String t(String ar, String en) => isAr.value ? ar : en;
 
@@ -30,7 +33,11 @@ String normPhone(String raw) {
 void snack(BuildContext c, String m, {bool err = false}) {
   if (!c.mounted) return;
   ScaffoldMessenger.of(c).showSnackBar(
-    SnackBar(content: Text(m), backgroundColor: err ? Colors.red.shade700 : kBlue),
+    SnackBar(
+      content: Text(m),
+      backgroundColor: err ? Colors.red.shade700 : kBlue,
+      behavior: SnackBarBehavior.floating,
+    ),
   );
 }
 
@@ -40,8 +47,6 @@ String errText(Object e) {
   return '$e';
 }
 
-// ---------- Phone permissions & device features (asked only when used) ----------
-
 Future<bool> ensurePermission(BuildContext c, Permission p) async {
   var s = await p.status;
   if (s.isGranted || s.isLimited) return true;
@@ -49,10 +54,10 @@ Future<bool> ensurePermission(BuildContext c, Permission p) async {
   if (s.isGranted || s.isLimited) return true;
   if (c.mounted) {
     if (s.isPermanentlyDenied) {
-      snack(c, t('فعّل الصلاحية من إعدادات الهاتف', 'Enable the permission in phone settings'), err: true);
+      snack(c, t('فعّل الصلاحية من إعدادات الهاتف', 'Enable permission in settings'), err: true);
       await openAppSettings();
     } else {
-      snack(c, t('الصلاحية مطلوبة لتشغيل هذه الميزة', 'This feature needs the permission'), err: true);
+      snack(c, t('الصلاحية مطلوبة لتشغيل هذه الميزة', 'Permission required'), err: true);
     }
   }
   return false;
@@ -69,7 +74,7 @@ Future<String?> pickContactPhone(BuildContext c) async {
 
 Future<String?> currentCoords(BuildContext c) async {
   if (!await Geolocator.isLocationServiceEnabled()) {
-    if (c.mounted) snack(c, t('شغّل خدمة الموقع GPS', 'Turn on GPS location'), err: true);
+    if (c.mounted) snack(c, t('شغّل خدمة الموقع GPS', 'Turn on GPS'), err: true);
     return null;
   }
   if (!c.mounted || !await ensurePermission(c, Permission.locationWhenInUse)) return null;
@@ -77,8 +82,9 @@ Future<String?> currentCoords(BuildContext c) async {
   return '${pos.latitude.toStringAsFixed(5)},${pos.longitude.toStringAsFixed(5)}';
 }
 
-/// Picks an image/video (gallery or camera), uploads to Supabase Storage, returns the public URL.
 Future<String?> pickAndUpload(BuildContext c, {required bool video, required bool camera}) async {
+  final uid = currentUid;
+  if (uid == null) return null;
   if (camera && !await ensurePermission(c, Permission.camera)) return null;
   final picker = ImagePicker();
   final src = camera ? ImageSource.camera : ImageSource.gallery;
@@ -88,7 +94,7 @@ Future<String?> pickAndUpload(BuildContext c, {required bool video, required boo
   if (f == null) return null;
   final bytes = await f.readAsBytes();
   final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : (video ? 'mp4' : 'jpg');
-  final path = '${sb.auth.currentUser!.id}/${DateTime.now().millisecondsSinceEpoch}.$ext';
+  final path = '$uid/${DateTime.now().millisecondsSinceEpoch}.$ext';
   await sb.storage.from(kMediaBucket).uploadBinary(path, bytes);
   return sb.storage.from(kMediaBucket).getPublicUrl(path);
 }
@@ -117,6 +123,13 @@ class EgMasrApp extends StatelessWidget {
           colorScheme: ColorScheme.fromSeed(seedColor: kBlue),
           scaffoldBackgroundColor: const Color(0xFFF0F2F5),
           useMaterial3: true,
+          cardTheme: CardThemeData(
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: Colors.grey.shade200),
+            ),
+          ),
         ),
         home: const AuthGate(),
       ),
@@ -160,14 +173,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
-    _email.dispose();
-    _pass.dispose();
-    _name.dispose();
-    _phone.dispose();
-    _cName.dispose();
-    _cAddr.dispose();
-    _cTax.dispose();
-    _cRep.dispose();
+    for (final c in [_email, _pass, _name, _phone, _cName, _cAddr, _cTax, _cRep]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -183,8 +191,12 @@ class _LoginScreenState extends State<LoginScreen> {
       snack(context, t('أدخل الاسم ورقم الهاتف', 'Enter name and phone'), err: true);
       return;
     }
-    if (_signUp && _company &&
-        (_cName.text.trim().isEmpty || _cAddr.text.trim().isEmpty || _cTax.text.trim().isEmpty || _cRep.text.trim().isEmpty)) {
+    if (_signUp &&
+        _company &&
+        (_cName.text.trim().isEmpty ||
+            _cAddr.text.trim().isEmpty ||
+            _cTax.text.trim().isEmpty ||
+            _cRep.text.trim().isEmpty)) {
       snack(context, t('أكمل بيانات الشركة كلها', 'Complete all company details'), err: true);
       return;
     }
@@ -208,7 +220,7 @@ class _LoginScreenState extends State<LoginScreen> {
           },
         );
         if (res.session == null && mounted) {
-          snack(context, t('تم إنشاء الحساب. أكّد الإيميل ثم سجّل الدخول', 'Account created. Confirm your email then sign in'));
+          snack(context, t('تم إنشاء الحساب. أكّد الإيميل ثم سجّل الدخول', 'Account created. Confirm email first'));
         }
       } else {
         await sb.auth.signInWithPassword(email: email, password: pass);
@@ -256,16 +268,16 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 10),
                     TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم الكامل', 'Full name'), border: const OutlineInputBorder())),
                     const SizedBox(height: 10),
-                    TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: _company ? t('رقم هاتف المفوض', 'Representative phone') : t('رقم الهاتف', 'Phone number'), border: const OutlineInputBorder())),
+                    TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: _company ? t('رقم هاتف المفوض', 'Rep phone') : t('رقم الهاتف', 'Phone'), border: const OutlineInputBorder())),
                     const SizedBox(height: 10),
                     if (_company) ...[
                       TextField(controller: _cName, decoration: InputDecoration(labelText: t('اسم الشركة', 'Company name'), border: const OutlineInputBorder())),
                       const SizedBox(height: 10),
                       TextField(controller: _cAddr, decoration: InputDecoration(labelText: t('عنوان الشركة', 'Company address'), border: const OutlineInputBorder())),
                       const SizedBox(height: 10),
-                      TextField(controller: _cTax, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم التسجيل الضريبي', 'Tax registration number'), border: const OutlineInputBorder())),
+                      TextField(controller: _cTax, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم التسجيل الضريبي', 'Tax number'), border: const OutlineInputBorder())),
                       const SizedBox(height: 10),
-                      TextField(controller: _cRep, decoration: InputDecoration(labelText: t('اسم المفوض من الشركة', 'Authorized representative'), border: const OutlineInputBorder())),
+                      TextField(controller: _cRep, decoration: InputDecoration(labelText: t('اسم المفوض', 'Representative'), border: const OutlineInputBorder())),
                       const SizedBox(height: 10),
                     ],
                   ],
@@ -281,7 +293,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   TextButton(
                     onPressed: () => setState(() => _signUp = !_signUp),
-                    child: Text(_signUp ? t('عندي حساب بالفعل', 'I already have an account') : t('إنشاء حساب جديد', 'Create a new account')),
+                    child: Text(_signUp ? t('عندي حساب بالفعل', 'Have an account') : t('إنشاء حساب جديد', 'Create new account')),
                   ),
                 ],
               ),
@@ -339,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-// ======================= FEED =======================
+// ======================= FEED (OPTIMISTIC LIKES + MEDIA) =======================
 
 class FeedTab extends StatefulWidget {
   const FeedTab({super.key});
@@ -349,13 +361,26 @@ class FeedTab extends StatefulWidget {
 
 class _FeedTabState extends State<FeedTab> {
   final _ctrl = TextEditingController();
-  List<Map<String, dynamic>> _posts = [];
+  List> _posts = [];
   Set<String> _liked = {};
+  Map<String, int> _likeCounts = {};
   String _visibility = 'all';
   bool _loading = true;
   String? _mediaUrl;
   String _postType = 'text';
   bool _uploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _attach({required bool video, required bool camera}) async {
     setState(() => _uploading = true);
@@ -379,30 +404,29 @@ class _FeedTabState extends State<FeedTab> {
     if (xy != null) _ctrl.text = '${_ctrl.text} 📍 $xy'.trim();
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
   Future<void> _load() async {
+    final uid = currentUid;
+    if (uid == null) return;
     try {
       final rows = await sb
           .from('posts')
           .select('*, profiles!posts_author_id_fkey(name), post_likes(count)')
           .order('created_at', ascending: false)
           .limit(30);
-      final likes = await sb.from('post_likes').select('post_id').eq('user_id', sb.auth.currentUser!.id);
+      final likes = await sb.from('post_likes').select('post_id').eq('user_id', uid);
+      final list = List>.from(rows);
+      final counts = <String, int>{};
+      for (final p in list) {
+        final id = '${p['id']}';
+        final rawLikes = p['post_likes'];
+        final c = (rawLikes is List && rawLikes.isNotEmpty) ? ((rawLikes.first['count'] as num?)?.toInt() ?? 0) : 0;
+        counts[id] = c;
+      }
       if (!mounted) return;
       setState(() {
-        _posts = List<Map<String, dynamic>>.from(rows);
+        _posts = list;
         _liked = {for (final l in likes) '${l['post_id']}'};
+        _likeCounts = counts;
         _loading = false;
       });
     } catch (e) {
@@ -434,15 +458,39 @@ class _FeedTabState extends State<FeedTab> {
   }
 
   Future<void> _toggleLike(String id) async {
+    final uid = currentUid;
+    if (uid == null) return;
+    final wasLiked = _liked.contains(id);
+    final prevCount = _likeCounts[id] ?? 0;
+
+    setState(() {
+      if (wasLiked) {
+        _liked.remove(id);
+        _likeCounts[id] = (prevCount - 1).clamp(0, 999999);
+      } else {
+        _liked.add(id);
+        _likeCounts[id] = prevCount + 1;
+      }
+    });
+
     try {
-      if (_liked.contains(id)) {
-        await sb.from('post_likes').delete().eq('post_id', id).eq('user_id', sb.auth.currentUser!.id);
+      if (wasLiked) {
+        await sb.from('post_likes').delete().eq('post_id', id).eq('user_id', uid);
       } else {
         await sb.from('post_likes').insert({'post_id': id});
       }
-      await _load();
     } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
+      if (mounted) {
+        setState(() {
+          if (wasLiked) {
+            _liked.add(id);
+          } else {
+            _liked.remove(id);
+          }
+          _likeCounts[id] = prevCount;
+        });
+        snack(context, errText(e), err: true);
+      }
     }
   }
 
@@ -511,30 +559,41 @@ class _FeedTabState extends State<FeedTab> {
             final id = '${p['id']}';
             final liked = _liked.contains(id);
             final name = (p['profiles'] as Map?)?['name'] ?? '';
-            final likes = (p['post_likes'] is List && (p['post_likes'] as List).isNotEmpty) ? (p['post_likes'] as List).first['count'] : 0;
+            final likes = _likeCounts[id] ?? 0;
+            final media = '${p['media_url'] ?? ''}';
             return Card(
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('$name', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        CircleAvatar(radius: 16, backgroundColor: kBlue.withValues(alpha: 0.12), child: const Icon(Icons.person, size: 18, color: kBlue)),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text('$name', style: const TextStyle(fontWeight: FontWeight.bold))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     Text('${p['content'] ?? ''}'),
-                    if ('${p['media_url'] ?? ''}'.startsWith('http')) ...[
+                    if (media.startsWith('http')) ...[
                       const SizedBox(height: 8),
                       if (p['post_type'] == 'video')
-                        Row(children: [const Icon(Icons.videocam), const SizedBox(width: 6), Expanded(child: SelectableText('${p['media_url']}'))])
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(10)),
+                          child: Row(children: [const Icon(Icons.play_circle_fill, color: kGreen), const SizedBox(width: 8), Expanded(child: SelectableText(media))]),
+                        )
                       else
                         ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network('${p['media_url']}', height: 190, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image)),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.network(media, height: 200, width: double.infinity, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image)),
                         ),
                     ],
                     const Divider(),
                     TextButton.icon(
                       onPressed: () => _toggleLike(id),
-                      icon: Icon(liked ? Icons.thumb_up : Icons.thumb_up_outlined),
+                      icon: Icon(liked ? Icons.thumb_up : Icons.thumb_up_outlined, color: liked ? kBlue : null),
                       label: Text('${t('إعجاب', 'Like')} ($likes)'),
                     ),
                   ],
@@ -560,7 +619,8 @@ class _ChatTabState extends State<ChatTab> {
   final _title = TextEditingController();
   final _member = TextEditingController();
   final _msg = TextEditingController();
-  List<Map<String, dynamic>> _rooms = [];
+  final _scroll = ScrollController();
+  List> _rooms = [];
   String? _active;
 
   @override
@@ -574,6 +634,7 @@ class _ChatTabState extends State<ChatTab> {
     _title.dispose();
     _member.dispose();
     _msg.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -582,7 +643,7 @@ class _ChatTabState extends State<ChatTab> {
       final rows = await sb.from('chat_rooms').select().order('created_at', ascending: false);
       if (!mounted) return;
       setState(() {
-        _rooms = List<Map<String, dynamic>>.from(rows);
+        _rooms = List>.from(rows);
         _active ??= _rooms.isNotEmpty ? '${_rooms.first['id']}' : null;
       });
     } catch (e) {
@@ -599,7 +660,7 @@ class _ChatTabState extends State<ChatTab> {
       if (ph.isNotEmpty) {
         final p = await sb.from('profiles').select('id').eq('phone', normPhone(ph)).maybeSingle();
         if (p == null) {
-          if (mounted) snack(context, t('رقم الهاتف غير مسجل في التطبيق', 'That phone is not registered'), err: true);
+          if (mounted) snack(context, t('رقم الهاتف غير مسجل', 'Phone not registered'), err: true);
         } else {
           await sb.from('room_members').insert({'room_id': room['id'], 'user_id': p['id']});
         }
@@ -619,6 +680,11 @@ class _ChatTabState extends State<ChatTab> {
     try {
       await sb.from('chat_messages').insert({'room_id': _active, 'body': text});
       _msg.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) {
+          _scroll.animateTo(_scroll.position.maxScrollExtent + 120, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+        }
+      });
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
     }
@@ -626,7 +692,7 @@ class _ChatTabState extends State<ChatTab> {
 
   @override
   Widget build(BuildContext context) {
-    final me = sb.auth.currentUser!.id;
+    final me = currentUid;
     return Column(
       children: [
         Card(
@@ -638,10 +704,9 @@ class _ChatTabState extends State<ChatTab> {
                 TextField(controller: _title, decoration: InputDecoration(labelText: t('اسم محادثة جديدة', 'New chat title'), border: const OutlineInputBorder())),
                 const SizedBox(height: 8),
                 Row(children: [
-                  Expanded(child: TextField(controller: _member, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف العضو (اختياري)', 'Member phone (optional)'), border: const OutlineInputBorder()))),
+                  Expanded(child: TextField(controller: _member, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف العضو (اختياري)', 'Member phone'), border: const OutlineInputBorder()))),
                   IconButton(
                     icon: const Icon(Icons.contacts),
-                    tooltip: t('من جهات الاتصال', 'From contacts'),
                     onPressed: () async {
                       final ph = await pickContactPhone(context);
                       if (ph != null) _member.text = ph;
@@ -671,17 +736,18 @@ class _ChatTabState extends State<ChatTab> {
         Expanded(
           child: _active == null
               ? Center(child: Text(t('أنشئ محادثة للبدء', 'Create a chat to start')))
-              : StreamBuilder<List<Map<String, dynamic>>>(
+              : StreamBuilder<List>>(
                   key: ValueKey(_active),
                   stream: sb.from('chat_messages').stream(primaryKey: ['id']).eq('room_id', _active!).order('created_at'),
                   builder: (_, snap) {
                     final msgs = snap.data ?? [];
                     return ListView.builder(
+                      controller: _scroll,
                       padding: const EdgeInsets.all(12),
                       itemCount: msgs.length,
                       itemBuilder: (_, i) {
                         final m = msgs[i];
-                        final mine = m['sender_id'] == me;
+                        final mine = me != null && m['sender_id'] == me;
                         return Align(
                           alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
                           child: Container(
@@ -730,16 +796,17 @@ class _ServicesTabState extends State<ServicesTab> {
   @override
   void initState() {
     super.initState();
-    _loadBalance();
+    _load();
   }
 
-  Future<void> _loadBalance() async {
+  Future<void> _load() async {
+    final uid = currentUid;
+    if (uid == null) return;
     try {
       final w = await sb.from('wallets').select('balance').maybeSingle();
       if (mounted) setState(() => _balance = (w?['balance'] as num?)?.toDouble());
     } catch (_) {}
     try {
-      final uid = sb.auth.currentUser!.id;
       final p = await sb.from('profiles').select('role').eq('id', uid).maybeSingle();
       final c = await sb.from('companies').select('company_name,status').eq('owner_id', uid).maybeSingle();
       if (mounted) {
@@ -751,7 +818,6 @@ class _ServicesTabState extends State<ServicesTab> {
       }
     } catch (_) {}
     try {
-      final uid = sb.auth.currentUser!.id;
       final d = await sb.from('bus_routes').select('id').eq('driver_id', uid).limit(1);
       final pr = await sb.from('bus_passengers').select('id').limit(1);
       if (mounted) {
@@ -765,7 +831,7 @@ class _ServicesTabState extends State<ServicesTab> {
 
   Future<void> _open(Widget screen) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
-    _loadBalance();
+    _load();
   }
 
   @override
@@ -798,8 +864,8 @@ class _ServicesTabState extends State<ServicesTab> {
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Text(_companyStatus == 'pending'
-                  ? t('طلب تسجيل شركة ${_companyName ?? ''} قيد المراجعة. ستظهر خدمات الشركات بعد الموافقة.', 'Your company request is under review. Company services appear after approval.')
-                  : t('تم رفض طلب تسجيل الشركة. تواصل مع الإدارة.', 'Your company request was rejected. Contact the admin.')),
+                  ? t('طلب تسجيل شركة ${_companyName ?? ''} قيد المراجعة.', 'Company request under review.')
+                  : t('تم رفض طلب تسجيل الشركة.', 'Company request rejected.')),
             ),
           ),
         Card(
@@ -864,7 +930,7 @@ class _WalletScreenState extends State<WalletScreen> {
   final _to = TextEditingController();
   final _amt = TextEditingController(text: '50');
   Map<String, dynamic>? _w;
-  List<Map<String, dynamic>> _tx = [];
+  List> _tx = [];
   bool _busy = false;
 
   @override
@@ -888,7 +954,7 @@ class _WalletScreenState extends State<WalletScreen> {
       if (!mounted) return;
       setState(() {
         _w = w;
-        _tx = List<Map<String, dynamic>>.from(tx);
+        _tx = List>.from(tx);
       });
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -909,6 +975,21 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
+  Future<bool> _confirmTransfer(String phone, double amount) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(t('تأكيد التحويل', 'Confirm transfer')),
+        content: Text(t('تحويل $amount ج.م إلى $phone؟', 'Send $amount EGP to $phone?')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('تأكيد', 'Confirm'))),
+        ],
+      ),
+    );
+    return res == true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final bal = (_w?['balance'] as num?)?.toDouble() ?? 0;
@@ -927,7 +1008,7 @@ class _WalletScreenState extends State<WalletScreen> {
                   Text(t('الرصيد', 'Balance'), style: const TextStyle(color: Colors.white70)),
                   Text('${bal.toStringAsFixed(2)} ${t('ج.م', 'EGP')}', style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
-                  Text('QR: ${_w?['qr_code'] ?? ''}', style: const TextStyle(color: Colors.white)),
+                  SelectableText('QR: ${_w?['qr_code'] ?? ''}', style: const TextStyle(color: Colors.white)),
                 ],
               ),
             ),
@@ -936,7 +1017,7 @@ class _WalletScreenState extends State<WalletScreen> {
             color: Colors.amber.shade100,
             child: Padding(
               padding: const EdgeInsets.all(10),
-              child: Text(t('نسخة تجريبية: الأموال هنا وهمية ولا يوجد ربط ببنك أو محفظة حقيقية.', 'Demo version: money here is fake; no real bank or wallet is connected.')),
+              child: Text(t('نسخة تجريبية: الأموال وهمية ولا يوجد ربط بنكي.', 'Demo: funds are simulated.')),
             ),
           ),
           Card(
@@ -944,13 +1025,13 @@ class _WalletScreenState extends State<WalletScreen> {
               padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
-                  Expanded(child: TextField(controller: _topup, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('شحن تجريبي (حتى 1000)', 'Demo top-up (max 1000)'), border: const OutlineInputBorder()))),
+                  Expanded(child: TextField(controller: _topup, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('شحن تجريبي (حتى 1000)', 'Demo top-up'), border: const OutlineInputBorder()))),
                   const SizedBox(width: 8),
                   FilledButton(
                     onPressed: _busy ? null : () => _run(() async {
                       final a = double.tryParse(_topup.text.trim()) ?? 0;
                       await sb.rpc('demo_topup', params: {'p_amount': a});
-                    }, t('تم الشحن التجريبي', 'Demo top-up done')),
+                    }, t('تم الشحن التجريبي', 'Top-up done')),
                     child: Text(t('شحن', 'Top up')),
                   ),
                 ],
@@ -963,13 +1044,12 @@ class _WalletScreenState extends State<WalletScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(t('تحويل لمستخدم آخر', 'Send to another user'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(t('تحويل لمستخدم آخر', 'Send to user'), style: const TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   Row(children: [
-                    Expanded(child: TextField(controller: _to, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف المستلم (مسجل في التطبيق)', 'Recipient phone (registered)'), border: const OutlineInputBorder()))),
+                    Expanded(child: TextField(controller: _to, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف المستلم', 'Recipient phone'), border: const OutlineInputBorder()))),
                     IconButton(
                       icon: const Icon(Icons.contacts),
-                      tooltip: t('من جهات الاتصال', 'From contacts'),
                       onPressed: () async {
                         final ph = await pickContactPhone(context);
                         if (ph != null) _to.text = ph;
@@ -982,11 +1062,16 @@ class _WalletScreenState extends State<WalletScreen> {
                       Expanded(child: TextField(controller: _amt, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('المبلغ', 'Amount'), border: const OutlineInputBorder()))),
                       const SizedBox(width: 8),
                       FilledButton(
-                        onPressed: _busy ? null : () => _run(() async {
+                        onPressed: _busy ? null : () async {
+                          final phone = normPhone(_to.text);
                           final a = double.tryParse(_amt.text.trim()) ?? 0;
-                          await sb.rpc('transfer_money', params: {'p_to_phone': normPhone(_to.text), 'p_amount': a});
-                          _to.clear();
-                        }, t('تم التحويل', 'Transfer sent')),
+                          if (phone.isEmpty || a <= 0) return;
+                          if (!await _confirmTransfer(phone, a)) return;
+                          await _run(() async {
+                            await sb.rpc('transfer_money', params: {'p_to_phone': phone, 'p_amount': a});
+                            _to.clear();
+                          }, t('تم التحويل', 'Transfer sent'));
+                        },
                         child: Text(t('تحويل', 'Send')),
                       ),
                     ],
@@ -1016,7 +1101,7 @@ class _WalletScreenState extends State<WalletScreen> {
 class FieldDef {
   final String key, ar, en;
   final bool number;
-  final List<List<String>>? options; // [value, ar, en]
+  final List<List<String>>? options;
   const FieldDef(this.key, this.ar, this.en, {this.number = false, this.options});
 }
 
@@ -1041,1346 +1126,3 @@ class SimpleServiceScreen extends StatefulWidget {
   });
 
   @override
-  State<SimpleServiceScreen> createState() => _SimpleServiceScreenState();
-}
-
-class _SimpleServiceScreenState extends State<SimpleServiceScreen> {
-  late final Map<String, TextEditingController> _c;
-  late final Map<String, String> _sel;
-  List<Map<String, dynamic>> _rows = [];
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _c = {for (final f in widget.fields) if (f.options == null) f.key: TextEditingController()};
-    _sel = {for (final f in widget.fields) if (f.options != null) f.key: f.options!.first[0]};
-    _load();
-  }
-
-  @override
-  void dispose() {
-    for (final c in _c.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final rows = await sb.from(widget.table).select().order(widget.orderBy, ascending: false).limit(20);
-      if (mounted) setState(() => _rows = List<Map<String, dynamic>>.from(rows));
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _submit() async {
-    if (_busy) return;
-    final data = <String, dynamic>{...widget.fixed};
-    for (final f in widget.fields) {
-      final v = f.options != null ? _sel[f.key]! : _c[f.key]!.text.trim();
-      if (v.isEmpty) {
-        snack(context, t('أكمل كل الحقول', 'Fill in all fields'), err: true);
-        return;
-      }
-      if (f.number) {
-        final n = double.tryParse(v);
-        if (n == null || n <= 0) {
-          snack(context, t('أدخل رقماً صحيحاً', 'Enter a valid number'), err: true);
-          return;
-        }
-        data[f.key] = n;
-      } else {
-        data[f.key] = v;
-      }
-    }
-    setState(() => _busy = true);
-    try {
-      await sb.from(widget.table).insert(data);
-      for (final c in _c.values) {
-        c.clear();
-      }
-      if (mounted) snack(context, t('تم الحفظ', 'Saved'));
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(t(widget.titleAr, widget.titleEn))),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          if (widget.noteAr.isNotEmpty)
-            Card(color: Colors.amber.shade100, child: Padding(padding: const EdgeInsets.all(10), child: Text(t(widget.noteAr, widget.noteEn)))),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final f in widget.fields) ...[
-                    if (f.options != null)
-                      DropdownButtonFormField<String>(
-                        value: _sel[f.key],
-                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
-                        items: f.options!.map((o) => DropdownMenuItem(value: o[0], child: Text(t(o[1], o[2])))).toList(),
-                        onChanged: (v) => setState(() => _sel[f.key] = v ?? _sel[f.key]!),
-                      )
-                    else
-                      TextField(
-                        controller: _c[f.key],
-                        keyboardType: f.number ? TextInputType.number : TextInputType.text,
-                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
-                      ),
-                    const SizedBox(height: 8),
-                  ],
-                  FilledButton(onPressed: _busy ? null : _submit, child: Text(t('إرسال', 'Submit'))),
-                ],
-              ),
-            ),
-          ),
-          ..._rows.map((r) => Card(child: ListTile(title: Text(widget.titleOf(r)), subtitle: Text(widget.subtitleOf(r))))),
-        ],
-      ),
-    );
-  }
-}
-
-class RidesScreen extends StatelessWidget {
-  const RidesScreen({super.key});
-  @override
-  Widget build(BuildContext context) => SimpleServiceScreen(
-        titleAr: 'المشاوير',
-        titleEn: 'Rides',
-        table: 'rides',
-        noteAr: 'تجريبي: الطلب يُسجَّل فقط والسعر بالاتفاق، ولا يوجد سائقون أو مطابقة بعد.',
-        noteEn: 'Demo: requests are only recorded; no drivers or matching yet.',
-        fields: const [
-          FieldDef('ride_type', 'نوع المركبة', 'Vehicle', options: [
-            ['car', 'ملاكي', 'Car'],
-            ['motorcycle', 'موتوسيكل', 'Motorcycle'],
-            ['pickup_truck', 'ربع نقل', 'Pickup truck'],
-            ['jumbo_truck', 'جامبو', 'Jumbo truck'],
-          ]),
-          FieldDef('pickup', 'نقطة الانطلاق', 'Pickup'),
-          FieldDef('dropoff', 'الوجهة', 'Dropoff'),
-          FieldDef('agreed_price', 'السعر المتفق عليه', 'Agreed price', number: true),
-        ],
-        titleOf: (r) => '${r['pickup']} → ${r['dropoff']}',
-        subtitleOf: (r) => '${r['agreed_price']} ${t('ج.م', 'EGP')} (${r['status']})',
-      );
-}
-
-class BusScreen extends StatelessWidget {
-  const BusScreen({super.key});
-  @override
-  Widget build(BuildContext context) => SimpleServiceScreen(
-        titleAr: 'متابعة الباص',
-        titleEn: 'Bus tracking',
-        table: 'bus_routes',
-        orderBy: 'updated_at',
-        fixed: const {'status': 'en_route'},
-        noteAr: 'تجريبي: بيانات الباص تُدخل يدوياً، التتبع بالـ GPS على الخريطة قادم.',
-        noteEn: 'Demo: bus data is entered manually; live GPS map is coming.',
-        fields: const [
-          FieldDef('bus_code', 'كود الباص', 'Bus code'),
-          FieldDef('route_name', 'خط السير', 'Route'),
-          FieldDef('current_stop', 'المحطة الحالية', 'Current stop'),
-          FieldDef('eta_minutes', 'الوصول بعد (دقيقة)', 'ETA (minutes)', number: true),
-        ],
-        titleOf: (r) => '${r['bus_code']} — ${r['route_name']}',
-        subtitleOf: (r) => '${r['current_stop']} · ETA ${r['eta_minutes']} min',
-      );
-}
-
-class BillsScreen extends StatelessWidget {
-  const BillsScreen({super.key});
-  @override
-  Widget build(BuildContext context) => SimpleServiceScreen(
-        titleAr: 'الفواتير',
-        titleEn: 'Bills',
-        table: 'bill_payments',
-        noteAr: 'تجريبي: الفاتورة تُسجَّل فقط ولا يتم سداد فعلي.',
-        noteEn: 'Demo: bills are only recorded; no real payment happens.',
-        fields: const [
-          FieldDef('bill_type', 'نوع الفاتورة', 'Bill type', options: [
-            ['electricity', 'كهرباء', 'Electricity'],
-            ['water', 'مياه', 'Water'],
-            ['gas', 'غاز', 'Gas'],
-          ]),
-          FieldDef('subscriber_code', 'رقم المشترك / العداد', 'Subscriber code'),
-          FieldDef('amount', 'القيمة', 'Amount', number: true),
-        ],
-        titleOf: (r) => '${r['bill_type']} — ${r['subscriber_code']}',
-        subtitleOf: (r) => '${r['amount']} ${t('ج.م', 'EGP')} (${r['status']})',
-      );
-}
-
-class GovScreen extends StatelessWidget {
-  const GovScreen({super.key});
-  @override
-  Widget build(BuildContext context) => SimpleServiceScreen(
-        titleAr: 'خدمات حكومية',
-        titleEn: 'Government services',
-        table: 'gov_requests',
-        noteAr: 'تجريبي: الطلب مسودة داخل التطبيق فقط وغير مرسل لأي جهة حكومية.',
-        noteEn: 'Demo: requests are drafts inside the app only, not sent to any agency.',
-        fields: const [
-          FieldDef('service_type', 'نوع الخدمة', 'Service', options: [
-            ['civil_record', 'أحوال مدنية', 'Civil records'],
-            ['traffic', 'مرور', 'Traffic'],
-          ]),
-          FieldDef('reference_code', 'رقم المرجع', 'Reference number'),
-          FieldDef('details', 'التفاصيل', 'Details'),
-        ],
-        titleOf: (r) => '${r['service_type']} — ${r['reference_code']}',
-        subtitleOf: (r) => '${r['details']} (${r['status']})',
-      );
-}
-
-// ======================= BOOKINGS =======================
-
-class BookingsScreen extends StatefulWidget {
-  const BookingsScreen({super.key});
-  @override
-  State<BookingsScreen> createState() => _BookingsScreenState();
-}
-
-class _BookingsScreenState extends State<BookingsScreen> {
-  List<Map<String, dynamic>> _venues = [];
-  List<Map<String, dynamic>> _bookings = [];
-  DateTime _date = DateTime.now().add(const Duration(days: 1));
-  final _guests = TextEditingController(text: '2');
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _guests.dispose();
-    super.dispose();
-  }
-
-  String get _dateStr => '${_date.year}-${_date.month.toString().padLeft(2, '0')}-${_date.day.toString().padLeft(2, '0')}';
-
-  Future<void> _load() async {
-    try {
-      final v = await sb.from('venues').select();
-      final b = await sb.from('bookings').select('*, venues(name_ar,name_en)').order('created_at', ascending: false).limit(15);
-      if (!mounted) return;
-      setState(() {
-        _venues = List<Map<String, dynamic>>.from(v);
-        _bookings = List<Map<String, dynamic>>.from(b);
-      });
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _book(String venueId) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await sb.from('bookings').insert({
-        'venue_id': venueId,
-        'booking_date': _dateStr,
-        'guests': int.tryParse(_guests.text.trim()) ?? 1,
-      });
-      if (mounted) snack(context, t('تم إرسال طلب الحجز', 'Booking request sent'));
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(t('حجوزات', 'Bookings'))),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.calendar_today),
-                    label: Text(_dateStr),
-                    onPressed: () async {
-                      final d = await showDatePicker(context: context, initialDate: _date, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 365)));
-                      if (d != null) setState(() => _date = d);
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(width: 90, child: TextField(controller: _guests, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الأفراد', 'Guests'), border: const OutlineInputBorder()))),
-                ],
-              ),
-            ),
-          ),
-          ..._venues.map((v) => Card(
-                child: ListTile(
-                  title: Text('${t(v['name_ar'] ?? '', v['name_en'] ?? '')}'),
-                  subtitle: Text('${t(v['offer_ar'] ?? '', v['offer_en'] ?? '')} — ${v['price']} ${t('ج.م', 'EGP')}'),
-                  trailing: FilledButton(onPressed: _busy ? null : () => _book('${v['id']}'), child: Text(t('احجز', 'Book'))),
-                ),
-              )),
-          if (_bookings.isNotEmpty) Text(t('حجوزاتي', 'My bookings'), style: const TextStyle(fontWeight: FontWeight.bold)),
-          ..._bookings.map((b) {
-            final venue = b['venues'] as Map?;
-            return ListTile(
-              dense: true,
-              title: Text('${t(venue?['name_ar'] ?? '', venue?['name_en'] ?? '')}'),
-              subtitle: Text('${b['booking_date']} · ${t('الأفراد', 'Guests')}: ${b['guests']} (${b['status']})'),
-            );
-          }),
-        ],
-      ),
-    );
-  }
-}
-
-
-// ======================= ADMIN: COMPANY APPROVALS =======================
-
-class AdminCompaniesScreen extends StatefulWidget {
-  const AdminCompaniesScreen({super.key});
-  @override
-  State<AdminCompaniesScreen> createState() => _AdminCompaniesScreenState();
-}
-
-class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
-  List<Map<String, dynamic>> _rows = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final rows = await sb.from('companies').select().order('created_at', ascending: false);
-      if (!mounted) return;
-      setState(() {
-        _rows = List<Map<String, dynamic>>.from(rows);
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _review(String id, bool approve) async {
-    try {
-      await sb.rpc('review_company', params: {'p_company': id, 'p_approve': approve});
-      if (mounted) snack(context, approve ? t('تمت الموافقة', 'Approved') : t('تم الرفض', 'Rejected'));
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(t('طلبات تسجيل الشركات', 'Company requests'))),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(12),
-                children: [
-                  if (_rows.isEmpty) Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(t('لا توجد طلبات', 'No requests')))),
-                  ..._rows.map((c) {
-                    final st = '${c['status']}';
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('${c['company_name']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                            const SizedBox(height: 4),
-                            Text('${t('العنوان', 'Address')}: ${c['address']}'),
-                            Text('${t('الرقم الضريبي', 'Tax no.')}: ${c['tax_number']}'),
-                            Text('${t('المفوض', 'Representative')}: ${c['representative_name']} (${c['representative_phone'] ?? ''})'),
-                            const SizedBox(height: 4),
-                            Text('${t('الحالة', 'Status')}: $st', style: TextStyle(color: st == 'approved' ? Colors.green : (st == 'rejected' ? Colors.red : Colors.orange), fontWeight: FontWeight.bold)),
-                            if (st == 'pending')
-                              Row(
-                                children: [
-                                  FilledButton(onPressed: () => _review('${c['id']}', true), child: Text(t('موافقة', 'Approve'))),
-                                  const SizedBox(width: 8),
-                                  OutlinedButton(onPressed: () => _review('${c['id']}', false), child: Text(t('رفض', 'Reject'))),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ),
-    );
-  }
-}
-
-
-// ======================= NOTIFICATIONS =======================
-
-class NotificationBell extends StatelessWidget {
-  const NotificationBell({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: sb.from('notifications').stream(primaryKey: ['id']).eq('user_id', sb.auth.currentUser!.id),
-      builder: (_, snap) {
-        final n = (snap.data ?? []).where((x) => x['is_read'] != true).length;
-        return IconButton(
-          tooltip: t('الإشعارات', 'Notifications'),
-          icon: Badge(label: Text('$n'), isLabelVisible: n > 0, child: const Icon(Icons.notifications)),
-          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationsScreen())),
-        );
-      },
-    );
-  }
-}
-
-class NotificationsScreen extends StatelessWidget {
-  const NotificationsScreen({super.key});
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(t('الإشعارات', 'Notifications')),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              try {
-                await sb.from('notifications').update({'is_read': true}).eq('user_id', sb.auth.currentUser!.id);
-              } catch (e) {
-                if (context.mounted) snack(context, errText(e), err: true);
-              }
-            },
-            child: Text(t('قراءة الكل', 'Mark all read')),
-          ),
-        ],
-      ),
-      body: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: sb.from('notifications').stream(primaryKey: ['id']).eq('user_id', sb.auth.currentUser!.id),
-        builder: (_, snap) {
-          final rows = [...(snap.data ?? [])];
-          rows.sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
-          if (rows.isEmpty) return Center(child: Text(t('لا توجد إشعارات', 'No notifications')));
-          return ListView(
-            children: rows.map((n) {
-              final unread = n['is_read'] != true;
-              return ListTile(
-                leading: Icon(unread ? Icons.notifications_active : Icons.notifications_none, color: unread ? kBlue : Colors.grey),
-                title: Text('${n['title']}', style: TextStyle(fontWeight: unread ? FontWeight.bold : FontWeight.normal)),
-                subtitle: Text('${n['body'] ?? ''}'),
-                onTap: () => sb.from('notifications').update({'is_read': true}).eq('id', n['id']),
-              );
-            }).toList(),
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ======================= ACCOUNT + LEGAL =======================
-
-class AccountScreen extends StatefulWidget {
-  const AccountScreen({super.key});
-  @override
-  State<AccountScreen> createState() => _AccountScreenState();
-}
-
-class _AccountScreenState extends State<AccountScreen> {
-  final _name = TextEditingController();
-  final _bio = TextEditingController();
-  final _pass = TextEditingController();
-  Map<String, dynamic>? _p;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _bio.dispose();
-    _pass.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final p = await sb.from('profiles').select().eq('id', sb.auth.currentUser!.id).maybeSingle();
-      if (!mounted) return;
-      setState(() {
-        _p = p;
-        _name.text = '${p?['name'] ?? ''}';
-        _bio.text = '${p?['bio'] ?? ''}';
-      });
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _save() async {
-    try {
-      await sb.from('profiles').update({'name': _name.text.trim(), 'bio': _bio.text.trim()}).eq('id', sb.auth.currentUser!.id);
-      if (mounted) snack(context, t('تم الحفظ', 'Saved'));
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _changePassword() async {
-    if (_pass.text.length < 6) {
-      snack(context, t('كلمة السر 6 أحرف على الأقل', 'Password must be at least 6 characters'), err: true);
-      return;
-    }
-    try {
-      await sb.auth.updateUser(UserAttributes(password: _pass.text));
-      _pass.clear();
-      if (mounted) snack(context, t('تم تغيير كلمة السر', 'Password changed'));
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(t('حسابي', 'My account'))),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('${sb.auth.currentUser?.email ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  Text('${t('الهاتف', 'Phone')}: ${_p?['phone'] ?? ''}'),
-                  Text('${t('نوع الحساب', 'Account type')}: ${_p?['account_type'] == 'company' ? t('شركة', 'Company') : t('شخصي', 'Personal')}'),
-                  const SizedBox(height: 10),
-                  TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم', 'Name'), border: const OutlineInputBorder())),
-                  const SizedBox(height: 8),
-                  TextField(controller: _bio, decoration: InputDecoration(labelText: t('نبذة', 'Bio'), border: const OutlineInputBorder())),
-                  const SizedBox(height: 8),
-                  FilledButton(onPressed: _save, child: Text(t('حفظ', 'Save'))),
-                ],
-              ),
-            ),
-          ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة سر جديدة', 'New password'), border: const OutlineInputBorder())),
-                  const SizedBox(height: 8),
-                  FilledButton.tonal(onPressed: _changePassword, child: Text(t('تغيير كلمة السر', 'Change password'))),
-                ],
-              ),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.description),
-            title: Text(t('شروط الاستخدام', 'Terms of use')),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LegalScreen(terms: true))),
-          ),
-          ListTile(
-            leading: const Icon(Icons.privacy_tip),
-            title: Text(t('سياسة الخصوصية', 'Privacy policy')),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LegalScreen(terms: false))),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class LegalScreen extends StatelessWidget {
-  final bool terms;
-  const LegalScreen({super.key, required this.terms});
-  @override
-  Widget build(BuildContext context) {
-    final ar = terms
-        ? 'مسودة شروط الاستخدام (يجب مراجعتها من محامٍ قبل النشر).\n\n- التطبيق في مرحلة تجريبية، والأرصدة والتحويلات والخدمات الحكومية والفواتير غير حقيقية حالياً.\n- يلتزم المستخدم بإدخال بيانات صحيحة وعدم إساءة استخدام الخدمة.\n- حسابات الشركات تخضع لمراجعة وموافقة الإدارة.\n- تحتفظ الإدارة بحق إيقاف أي حساب مخالف.'
-        : 'مسودة سياسة الخصوصية (يجب مراجعتها من محامٍ قبل النشر).\n\nنجمع: الاسم، رقم الهاتف، البريد الإلكتروني، المنشورات والرسائل داخل التطبيق.\nبيانات الشركات: الاسم والعنوان والرقم الضريبي والمفوض.\nالموقع: يُستخدم فقط عند طلبك (مثل مشاركة موقعك أو وضع السائق لموقع الباص)، ولا نتتبع الركاب.\nجهات الاتصال: تُقرأ فقط عند اختيارك جهة اتصال، ولا يتم رفع قائمة جهاتك.\nالكاميرا والصور: تُستخدم لإرفاق الوسائط بمنشوراتك فقط.\nلا نبيع بياناتك.';
-    final en = terms
-        ? 'DRAFT terms of use (must be reviewed by a lawyer before release).\n\n- The app is a demo: balances, transfers, government services and bills are not real yet.\n- Users must provide accurate data and not abuse the service.\n- Company accounts are subject to admin review and approval.\n- The admin may suspend violating accounts.'
-        : 'DRAFT privacy policy (must be reviewed by a lawyer before release).\n\nWe collect: name, phone, email, posts and messages in the app.\nCompany data: name, address, tax number, representative.\nLocation: used only when you ask (sharing your location, or driver mode for bus location); passengers are not tracked.\nContacts: read only when you pick a contact; your contact list is not uploaded.\nCamera/photos: used only to attach media to your posts.\nWe do not sell your data.';
-    return Scaffold(
-      appBar: AppBar(title: Text(terms ? t('شروط الاستخدام', 'Terms of use') : t('سياسة الخصوصية', 'Privacy policy'))),
-      body: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Text(t(ar, en), style: const TextStyle(height: 1.6))),
-    );
-  }
-}
-
-// ======================= BUS: SHARED MAP =======================
-
-class LiveBusMap extends StatelessWidget {
-  final String busId;
-  final List<Map<String, dynamic>> stops;
-  final String? highlightStopId;
-  const LiveBusMap({super.key, required this.busId, required this.stops, this.highlightStopId});
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: sb.from('bus_routes').stream(primaryKey: ['id']).eq('id', busId),
-      builder: (_, snap) {
-        final bus = (snap.data != null && snap.data!.isNotEmpty) ? snap.data!.first : null;
-        final blat = (bus?['lat'] as num?)?.toDouble();
-        final blng = (bus?['lng'] as num?)?.toDouble();
-        final markers = <Marker>[];
-        for (final st in stops) {
-          final la = (st['lat'] as num?)?.toDouble();
-          final ln = (st['lng'] as num?)?.toDouble();
-          if (la == null || ln == null) continue;
-          final hi = '${st['id']}' == highlightStopId;
-          markers.add(Marker(point: LatLng(la, ln), width: 40, height: 40, child: Icon(Icons.location_on, color: hi ? Colors.green : Colors.red, size: hi ? 40 : 32)));
-        }
-        if (blat != null && blng != null) {
-          markers.add(Marker(point: LatLng(blat, blng), width: 44, height: 44, child: const Icon(Icons.directions_bus, color: kBlue, size: 36)));
-        }
-        final center = (blat != null && blng != null) ? LatLng(blat, blng) : (markers.isNotEmpty ? markers.first.point : const LatLng(30.0444, 31.2357));
-        return Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Text(bus == null
-                  ? ''
-                  : '${t('المحطة الحالية', 'Current')}: ${bus['current_stop'] ?? '-'}  →  ${t('التالية', 'Next')}: ${bus['next_stop'] ?? '-'}  (${bus['status'] ?? ''})'),
-            ),
-            Expanded(
-              child: FlutterMap(
-                key: ValueKey(blat != null),
-                options: MapOptions(initialCenter: center, initialZoom: 13),
-                children: [
-                  TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.egmasr.app'),
-                  MarkerLayer(markers: markers),
-                ],
-              ),
-            ),
-            const Padding(padding: EdgeInsets.all(4), child: Text('© OpenStreetMap contributors', style: TextStyle(fontSize: 10))),
-          ],
-        );
-      },
-    );
-  }
-}
-
-// ======================= BUS: COMPANY HUB =======================
-
-class BusHubScreen extends StatefulWidget {
-  const BusHubScreen({super.key});
-  @override
-  State<BusHubScreen> createState() => _BusHubScreenState();
-}
-
-class _BusHubScreenState extends State<BusHubScreen> {
-  final _code = TextEditingController();
-  final _route = TextEditingController();
-  List<Map<String, dynamic>> _buses = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _code.dispose();
-    _route.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final rows = await sb.from('bus_routes').select().order('updated_at', ascending: false);
-      if (mounted) setState(() => _buses = List<Map<String, dynamic>>.from(rows));
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _add() async {
-    if (_code.text.trim().isEmpty || _route.text.trim().isEmpty) return;
-    try {
-      await sb.from('bus_routes').insert({'bus_code': _code.text.trim(), 'route_name': _route.text.trim(), 'status': 'idle'});
-      _code.clear();
-      _route.clear();
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(t('إدارة الباصات', 'Buses'))),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(controller: _code, decoration: InputDecoration(labelText: t('كود الباص', 'Bus code'), border: const OutlineInputBorder())),
-                  const SizedBox(height: 8),
-                  TextField(controller: _route, decoration: InputDecoration(labelText: t('خط السير', 'Route name'), border: const OutlineInputBorder())),
-                  const SizedBox(height: 8),
-                  FilledButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: Text(t('إضافة باص', 'Add bus'))),
-                ],
-              ),
-            ),
-          ),
-          ..._buses.map((b) => Card(
-                child: ListTile(
-                  leading: const Icon(Icons.directions_bus, color: kBlue),
-                  title: Text('${b['bus_code']} — ${b['route_name']}'),
-                  subtitle: Text('${b['status'] ?? ''} · ${t('الحالية', 'Now')}: ${b['current_stop'] ?? '-'}'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
-                    await Navigator.push(context, MaterialPageRoute(builder: (_) => BusDetailScreen(bus: b)));
-                    _load();
-                  },
-                ),
-              )),
-        ],
-      ),
-    );
-  }
-}
-
-class BusDetailScreen extends StatelessWidget {
-  final Map<String, dynamic> bus;
-  const BusDetailScreen({super.key, required this.bus});
-
-  @override
-  Widget build(BuildContext context) {
-    final id = '${bus['id']}';
-    return DefaultTabController(
-      length: 4,
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text('${bus['bus_code']}'),
-          bottom: TabBar(
-            isScrollable: true,
-            tabs: [
-              Tab(text: t('المحطات', 'Stops')),
-              Tab(text: t('الركاب', 'Passengers')),
-              Tab(text: t('السائق والرحلات', 'Driver & trips')),
-              Tab(text: t('الخريطة', 'Map')),
-            ],
-          ),
-        ),
-        body: TabBarView(
-          children: [
-            _StopsTab(busId: id),
-            _PassengersTab(busId: id),
-            _DriverTab(bus: bus),
-            _MapTab(busId: id),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-String _fmtTime(TimeOfDay x) => '${x.hour.toString().padLeft(2, '0')}:${x.minute.toString().padLeft(2, '0')}:00';
-
-class _StopsTab extends StatefulWidget {
-  final String busId;
-  const _StopsTab({required this.busId});
-  @override
-  State<_StopsTab> createState() => _StopsTabState();
-}
-
-class _StopsTabState extends State<_StopsTab> {
-  final _name = TextEditingController();
-  final _lat = TextEditingController();
-  final _lng = TextEditingController();
-  TimeOfDay _time = const TimeOfDay(hour: 7, minute: 0);
-  List<Map<String, dynamic>> _stops = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _lat.dispose();
-    _lng.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final rows = await sb.from('bus_stops').select().eq('bus_id', widget.busId).order('seq');
-      if (mounted) setState(() => _stops = List<Map<String, dynamic>>.from(rows));
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _useMyLocation() async {
-    final xy = await currentCoords(context);
-    if (xy == null) return;
-    final parts = xy.split(',');
-    _lat.text = parts[0];
-    _lng.text = parts[1];
-  }
-
-  Future<void> _add() async {
-    final la = double.tryParse(_lat.text.trim());
-    final ln = double.tryParse(_lng.text.trim());
-    if (_name.text.trim().isEmpty || la == null || ln == null) {
-      snack(context, t('أدخل اسم المحطة وإحداثياتها', 'Enter stop name and coordinates'), err: true);
-      return;
-    }
-    try {
-      await sb.from('bus_stops').insert({
-        'bus_id': widget.busId,
-        'name': _name.text.trim(),
-        'lat': la,
-        'lng': ln,
-        'seq': _stops.length + 1,
-        'scheduled_time': _fmtTime(_time),
-      });
-      _name.clear();
-      _lat.clear();
-      _lng.clear();
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم المحطة', 'Stop name'), border: const OutlineInputBorder())),
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(child: TextField(controller: _lat, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Latitude', border: const OutlineInputBorder()))),
-                  const SizedBox(width: 8),
-                  Expanded(child: TextField(controller: _lng, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Longitude', border: const OutlineInputBorder()))),
-                ]),
-                const SizedBox(height: 8),
-                Wrap(spacing: 8, children: [
-                  OutlinedButton.icon(onPressed: _useMyLocation, icon: const Icon(Icons.my_location), label: Text(t('موقعي الحالي', 'My location'))),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final x = await showTimePicker(context: context, initialTime: _time);
-                      if (x != null) setState(() => _time = x);
-                    },
-                    icon: const Icon(Icons.access_time),
-                    label: Text(_fmtTime(_time).substring(0, 5)),
-                  ),
-                  FilledButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: Text(t('إضافة محطة', 'Add stop'))),
-                ]),
-              ],
-            ),
-          ),
-        ),
-        ..._stops.map((st) => Card(
-              child: ListTile(
-                leading: CircleAvatar(child: Text('${st['seq']}')),
-                title: Text('${st['name']}'),
-                subtitle: Text('${t('موعد الوصول', 'Scheduled')}: ${'${st['scheduled_time']}'.substring(0, 5)}'),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    await sb.from('bus_stops').delete().eq('id', st['id']);
-                    _load();
-                  },
-                ),
-              ),
-            )),
-      ],
-    );
-  }
-}
-
-class _PassengersTab extends StatefulWidget {
-  final String busId;
-  const _PassengersTab({required this.busId});
-  @override
-  State<_PassengersTab> createState() => _PassengersTabState();
-}
-
-class _PassengersTabState extends State<_PassengersTab> {
-  final _name = TextEditingController();
-  final _phone = TextEditingController();
-  String? _stopId;
-  List<Map<String, dynamic>> _stops = [];
-  List<Map<String, dynamic>> _pax = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _phone.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final st = await sb.from('bus_stops').select().eq('bus_id', widget.busId).order('seq');
-      final px = await sb.from('bus_passengers').select('*, bus_stops(name,scheduled_time)').eq('bus_id', widget.busId);
-      if (!mounted) return;
-      setState(() {
-        _stops = List<Map<String, dynamic>>.from(st);
-        _pax = List<Map<String, dynamic>>.from(px);
-        _stopId ??= _stops.isNotEmpty ? '${_stops.first['id']}' : null;
-      });
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _add() async {
-    if (_name.text.trim().isEmpty || _phone.text.trim().length < 8 || _stopId == null) {
-      snack(context, t('أدخل الاسم والهاتف واختر المحطة (أضف محطات أولاً)', 'Enter name, phone and a stop (add stops first)'), err: true);
-      return;
-    }
-    try {
-      await sb.from('bus_passengers').insert({
-        'bus_id': widget.busId,
-        'stop_id': _stopId,
-        'passenger_name': _name.text.trim(),
-        'passenger_phone': normPhone(_phone.text),
-      });
-      _name.clear();
-      _phone.clear();
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم الموظف', 'Employee name'), border: const OutlineInputBorder())),
-                const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('هاتف الموظف (مسجل بالتطبيق)', 'Employee phone (registered)'), border: const OutlineInputBorder()))),
-                  IconButton(
-                    icon: const Icon(Icons.contacts),
-                    onPressed: () async {
-                      final ph = await pickContactPhone(context);
-                      if (ph != null) _phone.text = ph;
-                    },
-                  ),
-                ]),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: _stopId,
-                  decoration: InputDecoration(labelText: t('محطة الموظف', 'Employee stop'), border: const OutlineInputBorder()),
-                  items: _stops.map((s) => DropdownMenuItem(value: '${s['id']}', child: Text('${s['name']} (${'${s['scheduled_time']}'.substring(0, 5)})'))).toList(),
-                  onChanged: (v) => setState(() => _stopId = v),
-                ),
-                const SizedBox(height: 8),
-                FilledButton.icon(onPressed: _add, icon: const Icon(Icons.person_add), label: Text(t('إضافة موظف', 'Add employee'))),
-              ],
-            ),
-          ),
-        ),
-        Text('${t('عدد الموظفين', 'Employees')}: ${_pax.length}', style: const TextStyle(fontWeight: FontWeight.bold)),
-        ..._pax.map((x) => Card(
-              child: ListTile(
-                leading: const Icon(Icons.person),
-                title: Text('${x['passenger_name']}'),
-                subtitle: Text('${x['passenger_phone']} · ${(x['bus_stops'] as Map?)?['name'] ?? '-'}'),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    await sb.from('bus_passengers').delete().eq('id', x['id']);
-                    _load();
-                  },
-                ),
-              ),
-            )),
-      ],
-    );
-  }
-}
-
-class _DriverTab extends StatefulWidget {
-  final Map<String, dynamic> bus;
-  const _DriverTab({required this.bus});
-  @override
-  State<_DriverTab> createState() => _DriverTabState();
-}
-
-class _DriverTabState extends State<_DriverTab> {
-  final _phone = TextEditingController();
-  Map<String, dynamic>? _driver;
-  List<Map<String, dynamic>> _events = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _phone.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final b = await sb.from('bus_routes').select('driver_id').eq('id', widget.bus['id']).maybeSingle();
-      Map<String, dynamic>? d;
-      if (b?['driver_id'] != null) {
-        d = await sb.from('profiles').select('name,phone').eq('id', b!['driver_id']).maybeSingle();
-      }
-      final ev = await sb
-          .from('bus_stop_events')
-          .select('*, bus_stops(name), bus_trips!inner(bus_id)')
-          .eq('bus_trips.bus_id', widget.bus['id'])
-          .order('arrived_at', ascending: false)
-          .limit(30);
-      if (!mounted) return;
-      setState(() {
-        _driver = d;
-        _events = List<Map<String, dynamic>>.from(ev);
-      });
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _assign() async {
-    try {
-      await sb.rpc('assign_driver', params: {'p_bus': widget.bus['id'], 'p_phone': normPhone(_phone.text)});
-      _phone.clear();
-      if (mounted) snack(context, t('تم تعيين السائق', 'Driver assigned'));
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(12),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(_driver == null ? t('لا يوجد سائق معيّن', 'No driver assigned') : '${t('السائق', 'Driver')}: ${_driver!['name']} (${_driver!['phone']})', style: const TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('هاتف السائق (مسجل بالتطبيق)', 'Driver phone (registered)'), border: const OutlineInputBorder())),
-                  const SizedBox(height: 8),
-                  FilledButton(onPressed: _assign, child: Text(t('تعيين سائق', 'Assign driver'))),
-                  const SizedBox(height: 4),
-                  Text(t('السائق يفتح "وضع السائق" من تبويب الخدمات ويبدأ الرحلة.', 'The driver opens "Driver mode" in Services and starts the trip.'), style: const TextStyle(fontSize: 12)),
-                ],
-              ),
-            ),
-          ),
-          Text(t('سجل الوصول للمحطات', 'Stop arrival log'), style: const TextStyle(fontWeight: FontWeight.bold)),
-          ..._events.map((e) {
-            final arrived = e['kind'] == 'arrived';
-            final at = '${e['arrived_at']}'.replaceFirst('T', ' ');
-            return ListTile(
-              dense: true,
-              leading: Icon(arrived ? Icons.check_circle : Icons.near_me, color: arrived ? Colors.green : Colors.orange),
-              title: Text('${(e['bus_stops'] as Map?)?['name'] ?? ''} — ${arrived ? t('وصل', 'Arrived') : t('اقترب', 'Near')}'),
-              subtitle: Text(at.length > 16 ? at.substring(0, 16) : at),
-              trailing: (arrived && e['delay_minutes'] != null && (e['delay_minutes'] as num) > 5) ? Text('+${e['delay_minutes']} min', style: const TextStyle(color: Colors.red)) : null,
-            );
-          }),
-        ],
-      ),
-    );
-  }
-}
-
-class _MapTab extends StatefulWidget {
-  final String busId;
-  const _MapTab({required this.busId});
-  @override
-  State<_MapTab> createState() => _MapTabState();
-}
-
-class _MapTabState extends State<_MapTab> {
-  List<Map<String, dynamic>> _stops = [];
-
-  @override
-  void initState() {
-    super.initState();
-    sb.from('bus_stops').select().eq('bus_id', widget.busId).order('seq').then((rows) {
-      if (mounted) setState(() => _stops = List<Map<String, dynamic>>.from(rows));
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => LiveBusMap(busId: widget.busId, stops: _stops);
-}
-
-// ======================= BUS: DRIVER MODE =======================
-
-class DriverScreen extends StatefulWidget {
-  const DriverScreen({super.key});
-  @override
-  State<DriverScreen> createState() => _DriverScreenState();
-}
-
-class _DriverScreenState extends State<DriverScreen> {
-  List<Map<String, dynamic>> _buses = [];
-  String? _busId;
-  String? _tripId;
-  Timer? _timer;
-  String _status = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final rows = await sb.from('bus_routes').select().eq('driver_id', sb.auth.currentUser!.id);
-      if (!mounted) return;
-      setState(() {
-        _buses = List<Map<String, dynamic>>.from(rows);
-        _busId ??= _buses.isNotEmpty ? '${_buses.first['id']}' : null;
-      });
-      if (_busId != null) {
-        final trip = await sb.from('bus_trips').select('id').eq('bus_id', _busId!).eq('status', 'active').maybeSingle();
-        if (trip != null && mounted) {
-          _tripId = '${trip['id']}';
-          _startTimer();
-        }
-      }
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  void _startTimer() {
-    _timer?.cancel();
-    _tick();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _tick());
-    if (mounted) setState(() {});
-  }
-
-  Future<void> _tick() async {
-    if (_tripId == null) return;
-    try {
-      final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
-      await sb.rpc('report_location', params: {'p_trip': _tripId, 'p_lat': pos.latitude, 'p_lng': pos.longitude});
-      if (mounted) setState(() => _status = '${t('آخر إرسال', 'Last sent')}: ${TimeOfDay.now().format(context)}');
-    } catch (e) {
-      if (mounted) setState(() => _status = errText(e));
-    }
-  }
-
-  Future<void> _start() async {
-    if (_busId == null) return;
-    if (!await Geolocator.isLocationServiceEnabled()) {
-      if (mounted) snack(context, t('شغّل خدمة الموقع GPS', 'Turn on GPS'), err: true);
-      return;
-    }
-    if (!mounted || !await ensurePermission(context, Permission.locationWhenInUse)) return;
-    try {
-      final id = await sb.rpc('start_trip', params: {'p_bus': _busId});
-      _tripId = '$id';
-      _startTimer();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _end() async {
-    try {
-      _timer?.cancel();
-      if (_tripId != null) await sb.rpc('end_trip', params: {'p_trip': _tripId});
-      if (mounted) {
-        setState(() {
-          _tripId = null;
-          _status = '';
-        });
-      }
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final active = _tripId != null;
-    return Scaffold(
-      appBar: AppBar(title: Text(t('وضع السائق', 'Driver mode'))),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (_buses.isEmpty) Text(t('لا يوجد باص معيّن لك', 'No bus assigned to you')),
-          if (_buses.isNotEmpty)
-            DropdownButtonFormField<String>(
-              value: _busId,
-              decoration: InputDecoration(labelText: t('الباص', 'Bus'), border: const OutlineInputBorder()),
-              items: _buses.map((b) => DropdownMenuItem(value: '${b['id']}', child: Text('${b['bus_code']} — ${b['route_name']}'))).toList(),
-              onChanged: active ? null : (v) => setState(() => _busId = v),
-            ),
-          const SizedBox(height: 16),
-          Card(
-            color: Colors.amber.shade100,
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Text(t('ابقِ التطبيق مفتوحاً والشاشة شغّالة أثناء الرحلة. التتبع في الخلفية قادم.', 'Keep the app open with the screen on during the trip. Background tracking is coming.')),
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (!active)
-            FilledButton.icon(onPressed: _busId == null ? null : _start, icon: const Icon(Icons.play_arrow), label: Text(t('ابدأ الرحلة', 'Start trip')))
-          else
-            FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: _end, icon: const Icon(Icons.stop), label: Text(t('إنهاء الرحلة', 'End trip'))),
-          const SizedBox(height: 12),
-          if (active) Row(children: [const Icon(Icons.circle, color: Colors.green, size: 12), const SizedBox(width: 6), Text(t('الرحلة جارية', 'Trip in progress'))]),
-          Text(_status),
-        ],
-      ),
-    );
-  }
-}
-
-// ======================= BUS: EMPLOYEE VIEW =======================
-
-class MyBusScreen extends StatefulWidget {
-  const MyBusScreen({super.key});
-  @override
-  State<MyBusScreen> createState() => _MyBusScreenState();
-}
-
-class _MyBusScreenState extends State<MyBusScreen> {
-  Map<String, dynamic>? _row;
-  List<Map<String, dynamic>> _stops = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final rows = await sb.from('bus_passengers').select('*, bus_routes(bus_code,route_name), bus_stops(name,scheduled_time)').limit(1);
-      if ((rows as List).isNotEmpty) {
-        final row = Map<String, dynamic>.from(rows.first);
-        final st = await sb.from('bus_stops').select().eq('bus_id', row['bus_id']).order('seq');
-        if (!mounted) return;
-        setState(() {
-          _row = row;
-          _stops = List<Map<String, dynamic>>.from(st);
-        });
-      }
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bus = _row?['bus_routes'] as Map?;
-    final stop = _row?['bus_stops'] as Map?;
-    return Scaffold(
-      appBar: AppBar(title: Text(t('باصي', 'My bus'))),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _row == null
-              ? Center(child: Text(t('لا يوجد باص مسجّل لك', 'No bus registered for you')))
-              : Column(
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.directions_bus, color: kBlue),
-                      title: Text('${bus?['bus_code']} — ${bus?['route_name']}'),
-                      subtitle: Text('${t('محطتك', 'Your stop')}: ${stop?['name']} · ${t('الموعد', 'Time')}: ${'${stop?['scheduled_time']}'.substring(0, 5)}'),
-                    ),
-                    Expanded(child: LiveBusMap(busId: '${_row!['bus_id']}', stops: _stops, highlightStopId: '${_row!['stop_id']}')),
-                  ],
-                ),
-    );
-  }
-}
