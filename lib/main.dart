@@ -1126,3 +1126,396 @@ class SimpleServiceScreen extends StatefulWidget {
   });
 
   @override
+  State<SimpleServiceScreen> createState() => _SimpleServiceScreenState();
+}
+
+class _SimpleServiceScreenState extends State<SimpleServiceScreen> {
+  late final Map<String, TextEditingController> _c;
+  late final Map<String, String> _sel;
+  List> _rows = [];
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = {for (final f in widget.fields) if (f.options == null) f.key: TextEditingController()};
+    _sel = {for (final f in widget.fields) if (f.options != null) f.key: f.options!.first[0]};
+    _load();
+  }
+
+  @override
+  void dispose() {
+    for (final c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await sb.from(widget.table).select().order(widget.orderBy, ascending: false).limit(20);
+      if (mounted) setState(() => _rows = List>.from(rows));
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final data = <String, dynamic>{...widget.fixed};
+    for (final f in widget.fields) {
+      final v = f.options != null ? _sel[f.key]! : _c[f.key]!.text.trim();
+      if (v.isEmpty) {
+        snack(context, t('أكمل كل الحقول', 'Fill in all fields'), err: true);
+        return;
+      }
+      if (f.number) {
+        final n = double.tryParse(v);
+        if (n == null || n <= 0) {
+          snack(context, t('أدخل رقماً صحيحاً', 'Enter a valid number'), err: true);
+          return;
+        }
+        data[f.key] = n;
+      } else {
+        data[f.key] = v;
+      }
+    }
+    setState(() => _busy = true);
+    try {
+      await sb.from(widget.table).insert(data);
+      for (final c in _c.values) {
+        c.clear();
+      }
+      if (mounted) snack(context, t('تم الحفظ', 'Saved'));
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(t(widget.titleAr, widget.titleEn))),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          if (widget.noteAr.isNotEmpty)
+            Card(color: Colors.amber.shade100, child: Padding(padding: const EdgeInsets.all(10), child: Text(t(widget.noteAr, widget.noteEn)))),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final f in widget.fields) ...[
+                    if (f.options != null)
+                      DropdownButtonFormField<String>(
+                        value: _sel[f.key],
+                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
+                        items: f.options!.map((o) => DropdownMenuItem(value: o[0], child: Text(t(o[1], o[2])))).toList(),
+                        onChanged: (v) => setState(() => _sel[f.key] = v ?? _sel[f.key]!),
+                      )
+                    else
+                      TextField(
+                        controller: _c[f.key],
+                        keyboardType: f.number ? TextInputType.number : TextInputType.text,
+                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
+                      ),
+                    const SizedBox(height: 8),
+                  ],
+                  FilledButton(onPressed: _busy ? null : _submit, child: Text(t('إرسال', 'Submit'))),
+                ],
+              ),
+            ),
+          ),
+          ..._rows.map((r) => Card(child: ListTile(title: Text(widget.titleOf(r)), subtitle: Text(widget.subtitleOf(r))))),
+        ],
+      ),
+    );
+  }
+}
+
+class RidesScreen extends StatelessWidget {
+  const RidesScreen({super.key});
+  @override
+  Widget build(BuildContext context) => SimpleServiceScreen(
+        titleAr: 'المشاوير',
+        titleEn: 'Rides',
+        table: 'rides',
+        noteAr: 'تجريبي: الطلب يُسجَّل فقط والسعر بالاتفاق.',
+        noteEn: 'Demo: ride requests are recorded only.',
+        fields: const [
+          FieldDef('ride_type', 'نوع المركبة', 'Vehicle', options: [
+            ['car', 'ملاكي', 'Car'],
+            ['motorcycle', 'موتوسيكل', 'Motorcycle'],
+            ['pickup_truck', 'ربع نقل', 'Pickup truck'],
+            ['jumbo_truck', 'جامبو', 'Jumbo truck'],
+          ]),
+          FieldDef('pickup', 'نقطة الانطلاق', 'Pickup'),
+          FieldDef('dropoff', 'الوجهة', 'Dropoff'),
+          FieldDef('agreed_price', 'السعر المتفق عليه', 'Agreed price', number: true),
+        ],
+        titleOf: (r) => '${r['pickup']} → ${r['dropoff']}',
+        subtitleOf: (r) => '${r['agreed_price']} ${t('ج.م', 'EGP')} (${r['status']})',
+      );
+}
+
+class BillsScreen extends StatelessWidget {
+  const BillsScreen({super.key});
+  @override
+  Widget build(BuildContext context) => SimpleServiceScreen(
+        titleAr: 'الفواتير',
+        titleEn: 'Bills',
+        table: 'bill_payments',
+        noteAr: 'تجريبي: الفاتورة تُسجَّل فقط ولا يتم سداد فعلي.',
+        noteEn: 'Demo: bills are recorded only.',
+        fields: const [
+          FieldDef('bill_type', 'نوع الفاتورة', 'Bill type', options: [
+            ['electricity', 'كهرباء', 'Electricity'],
+            ['water', 'مياه', 'Water'],
+            ['gas', 'غاز', 'Gas'],
+          ]),
+          FieldDef('subscriber_code', 'رقم المشترك / العداد', 'Subscriber code'),
+          FieldDef('amount', 'القيمة', 'Amount', number: true),
+        ],
+        titleOf: (r) => '${r['bill_type']} — ${r['subscriber_code']}',
+        subtitleOf: (r) => '${r['amount']} ${t('ج.م', 'EGP')} (${r['status']})',
+      );
+}
+
+class GovScreen extends StatelessWidget {
+  const GovScreen({super.key});
+  @override
+  Widget build(BuildContext context) => SimpleServiceScreen(
+        titleAr: 'خدمات حكومية',
+        titleEn: 'Government services',
+        table: 'gov_requests',
+        noteAr: 'تجريبي: الطلب مسودة داخل التطبيق فقط.',
+        noteEn: 'Demo: requests are drafts only.',
+        fields: const [
+          FieldDef('service_type', 'نوع الخدمة', 'Service', options: [
+            ['civil_record', 'أحوال مدنية', 'Civil records'],
+            ['traffic', 'مرور', 'Traffic'],
+          ]),
+          FieldDef('reference_code', 'رقم المرجع', 'Reference number'),
+          FieldDef('details', 'التفاصيل', 'Details'),
+        ],
+        titleOf: (r) => '${r['service_type']} — ${r['reference_code']}',
+        subtitleOf: (r) => '${r['details']} (${r['status']})',
+      );
+}
+
+// ======================= BOOKINGS =======================
+
+class BookingsScreen extends StatefulWidget {
+  const BookingsScreen({super.key});
+  @override
+  State<BookingsScreen> createState() => _BookingsScreenState();
+}
+
+class _BookingsScreenState extends State<BookingsScreen> {
+  List> _venues = [];
+  List> _bookings = [];
+  DateTime _date = DateTime.now().add(const Duration(days: 1));
+  final _guests = TextEditingController(text: '2');
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _guests.dispose();
+    super.dispose();
+  }
+
+  String get _dateStr => '${_date.year}-${_date.month.toString().padLeft(2, '0')}-${_date.day.toString().padLeft(2, '0')}';
+
+  Future<void> _load() async {
+    try {
+      final v = await sb.from('venues').select();
+      final b = await sb.from('bookings').select('*, venues(name_ar,name_en)').order('created_at', ascending: false).limit(15);
+      if (!mounted) return;
+      setState(() {
+        _venues = List>.from(v);
+        _bookings = List>.from(b);
+      });
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _book(String venueId) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await sb.from('bookings').insert({
+        'venue_id': venueId,
+        'booking_date': _dateStr,
+        'guests': int.tryParse(_guests.text.trim()) ?? 1,
+      });
+      if (mounted) snack(context, t('تم إرسال طلب الحجز', 'Booking sent'));
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(t('حجوزات', 'Bookings'))),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.calendar_today),
+                    label: Text(_dateStr),
+                    onPressed: () async {
+                      final d = await showDatePicker(context: context, initialDate: _date, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 365)));
+                      if (d != null) setState(() => _date = d);
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox(width: 90, child: TextField(controller: _guests, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الأفراد', 'Guests'), border: const OutlineInputBorder()))),
+                ],
+              ),
+            ),
+          ),
+          ..._venues.map((v) => Card(
+                child: ListTile(
+                  title: Text('${t(v['name_ar'] ?? '', v['name_en'] ?? '')}'),
+                  subtitle: Text('${t(v['offer_ar'] ?? '', v['offer_en'] ?? '')} — ${v['price']} ${t('ج.م', 'EGP')}'),
+                  trailing: FilledButton(onPressed: _busy ? null : () => _book('${v['id']}'), child: Text(t('احجز', 'Book'))),
+                ),
+              )),
+          if (_bookings.isNotEmpty) Text(t('حجوزاتي', 'My bookings'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          ..._bookings.map((b) {
+            final venue = b['venues'] as Map?;
+            return ListTile(
+              dense: true,
+              title: Text('${t(venue?['name_ar'] ?? '', venue?['name_en'] ?? '')}'),
+              subtitle: Text('${b['booking_date']} · ${t('الأفراد', 'Guests')}: ${b['guests']} (${b['status']})'),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+}
+
+// ======================= ADMIN: COMPANY APPROVALS =======================
+
+class AdminCompaniesScreen extends StatefulWidget {
+  const AdminCompaniesScreen({super.key});
+  @override
+  State<AdminCompaniesScreen> createState() => _AdminCompaniesScreenState();
+}
+
+class _AdminCompaniesScreenState extends State<AdminCompaniesScreen> {
+  List> _rows = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await sb.from('companies').select().order('created_at', ascending: false);
+      if (!mounted) return;
+      setState(() {
+        _rows = List>.from(rows);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      snack(context, errText(e), err: true);
+    }
+  }
+
+  Future<void> _review(String id, bool approve) async {
+    try {
+      await sb.rpc('review_company', params: {'p_company': id, 'p_approve': approve});
+      if (mounted) snack(context, approve ? t('تمت الموافقة', 'Approved') : t('تم الرفض', 'Rejected'));
+      await _load();
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(t('طلبات تسجيل الشركات', 'Company requests'))),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  if (_rows.isEmpty) Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(t('لا توجد طلبات', 'No requests')))),
+                  ..._rows.map((c) {
+                    final st = '${c['status']}';
+                    return Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${c['company_name']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                            const SizedBox(height: 4),
+                            Text('${t('العنوان', 'Address')}: ${c['address']}'),
+                            Text('${t('الرقم الضريبي', 'Tax no.')}: ${c['tax_number']}'),
+                            Text('${t('المفوض', 'Representative')}: ${c['representative_name']} (${c['representative_phone'] ?? ''})'),
+                            const SizedBox(height: 4),
+                            Text('${t('الحالة', 'Status')}: $st', style: TextStyle(color: st == 'approved' ? Colors.green : (st == 'rejected' ? Colors.red : Colors.orange), fontWeight: FontWeight.bold)),
+                            if (st == 'pending')
+                              Row(
+                                children: [
+                                  FilledButton(onPressed: () => _review('${c['id']}', true), child: Text(t('موافقة', 'Approve'))),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton(onPressed: () => _review('${c['id']}', false), child: Text(t('رفض', 'Reject'))),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+    );
+  }
+}
+
+// ======================= NOTIFICATIONS =======================
+
+class NotificationBell extends StatelessWidget {
+  const NotificationBell({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final uid = currentUid;
+    if (uid == null) return const SizedBox.shrink();
+    return StreamBuilder<List>>(
+      stream: sb.from('notifications').stream(primaryKey: ['id']).eq('user_id', uid),
+      builder: (_, snap) {
+        final n = (snap.data ?? []).where((
