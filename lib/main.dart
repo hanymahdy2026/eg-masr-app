@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' show FlutterMap, MapOptions, TileLayer, MarkerLayer, Marker;
@@ -13,31 +14,17 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const String kSupabaseUrl = 'https://bdbdimphbrsezftindck.supabase.co';
 const String kSupabaseAnonKey = 'sb_publishable_Zik6vfMWUdxgdws1wrshjg_GeiJiqcq';
 const String kMediaBucket = 'eg_masr_media';
+const int kBuild = 1; // raise it with every release; the server can force an update through app_settings.min_build
+final ValueNotifier<bool> updateRequired = ValueNotifier<bool>(false);
 const Color kBlue = Color(0xFF1877F2);
 const Color kGreen = Color(0xFF006A4E);
-String? get uidOrNull => sb.auth.currentUser?.id;
 
-String requireUid(BuildContext context) {
-  final id = sb.auth.currentUser?.id;
-  if (id == null) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const AuthGate()),
-          (_) => false,
-        );
-      }
-    });
-    throw StateError('No active session');
-  }
-  return id;
-}
 SupabaseClient get sb => Supabase.instance.client;
 final ValueNotifier<bool> isAr = ValueNotifier<bool>(true);
 String t(String ar, String en) => isAr.value ? ar : en;
 
 String normPhone(String raw) {
-  var p = raw.replaceAll(RegExp(r'[\s\-()]'), '');
+  var p = normDigits(raw).replaceAll(RegExp(r'[\s\-()]'), '');
   if (p.startsWith('00')) p = '+${p.substring(2)}';
   if (p.startsWith('0')) p = '+20${p.substring(1)}';
   if (p.isNotEmpty && !p.startsWith('+')) p = '+$p';
@@ -82,6 +69,10 @@ String errText(Object e) {
     'ride is not open': 'المشوار لم يعد متاحاً',
     'drivers only': 'هذه الخدمة للسائقين فقط',
     'token has expired or is invalid': 'الكود غير صحيح أو انتهت صلاحيته',
+    'user is banned': 'تم إيقاف حسابك. تواصل مع الدعم.',
+    'account suspended': 'حسابك موقوف. تواصل مع الدعم.',
+    'demo mode is off': 'الشحن التجريبي متوقف',
+    'daily demo top-up limit': 'وصلت للحد اليومي للشحن التجريبي',
   };
   for (final k in map.keys) {
     if (l.contains(k)) return map[k]!;
@@ -132,8 +123,8 @@ Future<String?> pickAndUpload(BuildContext c, {required bool video, required boo
   final picker = ImagePicker();
   final src = camera ? ImageSource.camera : ImageSource.gallery;
   final XFile? f = video
-      ? await picker.pickVideo(source: src)
-      : await picker.pickImage(source: src, imageQuality: 80);
+      ? await picker.pickVideo(source: src, maxDuration: const Duration(minutes: 2))
+      : await picker.pickImage(source: src, imageQuality: 75, maxWidth: 1600, maxHeight: 1600);
   if (f == null) return null;
   final bytes = await f.readAsBytes();
   final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : (video ? 'mp4' : 'jpg');
@@ -149,6 +140,11 @@ Future<void> main() async {
     final prefs = await SharedPreferences.getInstance();
     isAr.value = prefs.getBool('eg_masr_ar') ?? true;
     isAr.addListener(() => prefs.setBool('eg_masr_ar', isAr.value));
+  } catch (_) {}
+  try {
+    final r = await sb.from('app_settings').select('value').eq('key', 'min_build').maybeSingle();
+    final min = int.tryParse('${r?['value'] ?? ''}') ?? 0;
+    updateRequired.value = min > kBuild;
   } catch (_) {}
   runApp(const EgMasrApp());
 }
@@ -172,7 +168,10 @@ class EgMasrApp extends StatelessWidget {
           scaffoldBackgroundColor: const Color(0xFFF0F2F5),
           useMaterial3: true,
         ),
-        home: const AuthGate(),
+        home: ValueListenableBuilder<bool>(
+          valueListenable: updateRequired,
+          builder: (_, u, __) => u ? const UpdateRequiredScreen() : const AuthGate(),
+        ),
       ),
     );
   }
@@ -753,7 +752,7 @@ class _ChatTabState extends State<ChatTab> {
       final room = await sb.from('chat_rooms').insert({'title': title}).select().single();
       final ph = _member.text.trim();
       if (ph.isNotEmpty) {
-        final p = await sb.from('profiles').select('id').eq('phone', normPhone(ph)).maybeSingle();
+        final p = await findUser(normPhone(ph));
         if (p == null) {
           if (mounted) snack(context, t('رقم الهاتف غير مسجل في التطبيق', 'That phone is not registered'), err: true);
         } else {
@@ -845,9 +844,9 @@ class _ChatTabState extends State<ChatTab> {
               ? Center(child: Text(t('أنشئ محادثة للبدء', 'Create a chat to start')))
               : StreamBuilder<List<Map<String, dynamic>>>(
                   key: ValueKey(_active),
-                  stream: sb.from('chat_messages').stream(primaryKey: ['id']).eq('room_id', _active!).order('created_at'),
+                  stream: sb.from('chat_messages').stream(primaryKey: ['id']).eq('room_id', _active!).order('created_at', ascending: false).limit(100),
                   builder: (_, snap) {
-                    final msgs = snap.data ?? [];
+                    final msgs = (snap.data ?? []).reversed.toList();
                     return ListView.builder(
                       padding: const EdgeInsets.all(12),
                       itemCount: msgs.length,
@@ -1088,6 +1087,7 @@ class _WalletScreenState extends State<WalletScreen> {
   final _dLim = TextEditingController();
   final _mLim = TextEditingController();
   bool _hasPin = false;
+  String? _txKey;
   Map<String, dynamic>? _w;
   List<Map<String, dynamic>> _tx = [];
   bool _busy = false;
@@ -1185,7 +1185,7 @@ class _WalletScreenState extends State<WalletScreen> {
                   const SizedBox(width: 8),
                   FilledButton(
                     onPressed: _busy ? null : () => _run(() async {
-                      final a = double.tryParse(_topup.text.trim()) ?? 0;
+                      final a = parseNum(_topup.text.trim()) ?? 0;
                       await sb.rpc('demo_topup', params: {'p_amount': a});
                     }, t('تم الشحن التجريبي', 'Demo top-up done')),
                     child: Text(t('شحن', 'Top up')),
@@ -1222,8 +1222,17 @@ class _WalletScreenState extends State<WalletScreen> {
                       const SizedBox(width: 8),
                       FilledButton(
                         onPressed: _busy ? null : () => _run(() async {
-                          final a = double.tryParse(_amt.text.trim()) ?? 0;
-                          final r = await sb.rpc('transfer_money', params: {'p_to_phone': normPhone(_to.text), 'p_amount': a, 'p_pin': _pin.text});
+                          final a = parseNum(_amt.text.trim()) ?? 0;
+                          _txKey ??= newKey();
+                          dynamic r;
+                          try {
+                            r = await sb.rpc('transfer_money_once', params: {'p_to_phone': normPhone(_to.text), 'p_amount': a, 'p_pin': _pin.text, 'p_key': _txKey});
+                          } catch (e) {
+                            if (e is PostgrestException) _txKey = null;
+                            rethrow;
+                          }
+                          _txKey = null;
+                          if (r == 'duplicate') return;
                           if (r != 'ok') {
                             final msg = r == 'no_pin'
                                 ? t('عيّن رقماً سرياً أولاً', 'Set a PIN first')
@@ -1285,7 +1294,7 @@ class _WalletScreenState extends State<WalletScreen> {
                   const SizedBox(height: 8),
                   FilledButton.tonal(
                     onPressed: _busy ? null : () => _run(() async {
-                      await sb.from('wallets').update({'daily_limit': double.tryParse(_dLim.text.trim()) ?? 0, 'monthly_limit': double.tryParse(_mLim.text.trim()) ?? 0}).eq('user_id', sb.auth.currentUser!.id);
+                      await sb.from('wallets').update({'daily_limit': parseNum(_dLim.text.trim()) ?? 0, 'monthly_limit': parseNum(_mLim.text.trim()) ?? 0}).eq('user_id', sb.auth.currentUser!.id);
                     }, t('تم حفظ الحدود', 'Limits saved')),
                     child: Text(t('حفظ الحدود', 'Save limits')),
                   ),
@@ -1423,7 +1432,7 @@ class _SimpleServiceScreenState extends State<SimpleServiceScreen> {
         return;
       }
       if (f.number) {
-        final n = double.tryParse(v);
+        final n = parseNum(v);
         if (n == null || n <= 0) {
           snack(context, t('أدخل رقماً صحيحاً', 'Enter a valid number'), err: true);
           return;
@@ -1860,7 +1869,8 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _load() async {
     try {
-      final p = await sb.from('profiles').select().eq('id', sb.auth.currentUser!.id).maybeSingle();
+      final r = await sb.rpc('my_profile');
+      final p = (r is List && r.isNotEmpty) ? Map<String, dynamic>.from(r.first as Map) : null;
       if (!mounted) return;
       setState(() {
         _p = p;
@@ -2007,7 +2017,7 @@ class LiveBusMap extends StatelessWidget {
               padding: const EdgeInsets.all(8),
               child: Text(bus == null
                   ? ''
-                  : '${t('المحطة الحالية', 'Current')}: ${bus['current_stop'] ?? '-'}  →  ${t('التالية', 'Next')}: ${bus['next_stop'] ?? '-'}  (${bus['status'] ?? ''})'),
+                  : '${t('المحطة الحالية', 'Current')}: ${bus['current_stop'] ?? '-'}  →  ${t('التالية', 'Next')}: ${bus['next_stop'] ?? '-'}  (${bus['status'] ?? ''})${staleText(bus)}'),
             ),
             Expanded(
               child: FlutterMap(
@@ -2288,8 +2298,8 @@ class _StopsTabState extends State<_StopsTab> {
   }
 
   Future<void> _add() async {
-    final la = double.tryParse(_lat.text.trim());
-    final ln = double.tryParse(_lng.text.trim());
+    final la = parseNum(_lat.text.trim());
+    final ln = parseNum(_lng.text.trim());
     if (_name.text.trim().isEmpty || la == null || ln == null) {
       snack(context, t('أدخل اسم المحطة وإحداثياتها', 'Enter stop name and coordinates'), err: true);
       return;
@@ -2516,7 +2526,7 @@ class _DriverTabState extends State<_DriverTab> {
       final b = await sb.from('bus_routes').select('driver_id').eq('id', widget.bus['id']).maybeSingle();
       Map<String, dynamic>? d;
       if (b?['driver_id'] != null) {
-        d = await sb.from('profiles').select('name,phone').eq('id', b!['driver_id']).maybeSingle();
+        d = await sb.from('profiles').select('name').eq('id', b!['driver_id']).maybeSingle();
       }
       final ev = await sb
           .from('bus_stop_events')
@@ -2558,7 +2568,7 @@ class _DriverTabState extends State<_DriverTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(_driver == null ? t('لا يوجد سائق معيّن', 'No driver assigned') : '${t('السائق', 'Driver')}: ${_driver!['name']} (${_driver!['phone']})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(_driver == null ? t('لا يوجد سائق معيّن', 'No driver assigned') : '${t('السائق', 'Driver')}: ${_driver!['name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('هاتف السائق (مسجل بالتطبيق)', 'Driver phone (registered)'), border: const OutlineInputBorder())),
                   const SizedBox(height: 8),
@@ -3116,7 +3126,7 @@ class _MerchantProductsTabState extends State<_MerchantProductsTab> {
   }
 
   Future<void> _add() async {
-    final pr = double.tryParse(_price.text.trim());
+    final pr = parseNum(_price.text.trim());
     if (_name.text.trim().isEmpty || pr == null || pr <= 0) {
       snack(context, t('أدخل اسم المنتج وسعراً صحيحاً', 'Enter a name and valid price'), err: true);
       return;
@@ -3242,7 +3252,7 @@ class _MerchantOrdersTabState extends State<_MerchantOrdersTab> {
         ),
       );
       if (ok != true) return;
-      fee = double.tryParse(c.text.trim()) ?? 0;
+      fee = parseNum(c.text.trim()) ?? 0;
     }
     try {
       await sb.rpc('set_order_status', params: {'p_order': o['id'], 'p_status': status, 'p_fee': fee});
@@ -3448,6 +3458,7 @@ class _PayServicesScreenState extends State<PayServicesScreen> {
     ['mobile_topup', 'شحن رصيد موبايل', 'Mobile top-up'],
   ];
   String _kind = 'electricity';
+  String? _payKey;
   final _ref = TextEditingController();
   final _amt = TextEditingController();
   final _pin = TextEditingController();
@@ -3479,14 +3490,26 @@ class _PayServicesScreenState extends State<PayServicesScreen> {
 
   Future<void> _pay() async {
     if (_busy) return;
-    final a = double.tryParse(_amt.text.trim()) ?? 0;
+    final a = parseNum(_amt.text.trim()) ?? 0;
     if (_ref.text.trim().isEmpty || a <= 0) {
       snack(context, t('أدخل رقم المشترك/الموبايل والمبلغ', 'Enter subscriber/phone number and amount'), err: true);
       return;
     }
     setState(() => _busy = true);
     try {
-      final r = await sb.rpc('pay_service', params: {'p_kind': _kind, 'p_ref': _ref.text.trim(), 'p_amount': a, 'p_pin': _pin.text});
+      _payKey ??= newKey();
+      dynamic r;
+      try {
+        r = await sb.rpc('pay_service_once', params: {'p_kind': _kind, 'p_ref': _ref.text.trim(), 'p_amount': a, 'p_pin': _pin.text, 'p_key': _payKey});
+      } catch (e) {
+        if (e is PostgrestException) _payKey = null;
+        rethrow;
+      }
+      _payKey = null;
+      if (r == 'duplicate') {
+        await _load();
+        return;
+      }
       if (r != 'ok') {
         final msg = r == 'no_pin'
             ? t('عيّن رقماً سرياً من المحفظة أولاً', 'Set a PIN in the wallet first')
@@ -3877,8 +3900,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
 
   Future<void> _load() async {
     try {
-      final f = await sb.from('friendships').select('friend_id, profiles!friendships_friend_id_fkey(name,phone)');
-      final b = await sb.from('blocks').select('blocked_id, profiles!blocks_blocked_id_fkey(name,phone)');
+      final f = await sb.from('friendships').select('friend_id, profiles!friendships_friend_id_fkey(name)');
+      final b = await sb.from('blocks').select('blocked_id, profiles!blocks_blocked_id_fkey(name)');
       if (!mounted) return;
       setState(() {
         _friends = List<Map<String, dynamic>>.from(f);
@@ -3892,7 +3915,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
   Future<void> _add() async {
     if (_phone.text.trim().length < 8) return;
     try {
-      final p = await sb.from('profiles').select('id').eq('phone', normPhone(_phone.text)).maybeSingle();
+      final p = await findUser(normPhone(_phone.text));
       if (p == null) {
         if (mounted) snack(context, t('هذا الرقم غير مسجل في التطبيق', 'This phone is not registered'), err: true);
         return;
@@ -3937,7 +3960,6 @@ class _FriendsScreenState extends State<FriendsScreen> {
                 child: ListTile(
                   leading: const Icon(Icons.person),
                   title: Text('${(f['profiles'] as Map?)?['name'] ?? ''}'),
-                  subtitle: Text('${(f['profiles'] as Map?)?['phone'] ?? ''}'),
                   trailing: IconButton(
                     icon: const Icon(Icons.person_remove),
                     onPressed: () async {
@@ -3996,7 +4018,7 @@ class _RoomMembersScreenState extends State<RoomMembersScreen> {
 
   Future<void> _load() async {
     try {
-      final rows = await sb.from('room_members').select('user_id, profiles(name,phone)').eq('room_id', widget.roomId);
+      final rows = await sb.from('room_members').select('user_id, profiles(name)').eq('room_id', widget.roomId);
       if (mounted) setState(() => _rows = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -4006,7 +4028,7 @@ class _RoomMembersScreenState extends State<RoomMembersScreen> {
   Future<void> _add() async {
     if (_phone.text.trim().length < 8) return;
     try {
-      final p = await sb.from('profiles').select('id').eq('phone', normPhone(_phone.text)).maybeSingle();
+      final p = await findUser(normPhone(_phone.text));
       if (p == null) {
         if (mounted) snack(context, t('هذا الرقم غير مسجل في التطبيق', 'This phone is not registered'), err: true);
         return;
@@ -4046,7 +4068,6 @@ class _RoomMembersScreenState extends State<RoomMembersScreen> {
           ..._rows.map((m) => ListTile(
                 leading: const Icon(Icons.person),
                 title: Text('${(m['profiles'] as Map?)?['name'] ?? ''}'),
-                subtitle: Text('${(m['profiles'] as Map?)?['phone'] ?? ''}'),
               )),
         ],
       ),
@@ -4156,7 +4177,7 @@ class _RidesScreenState extends State<RidesScreen> {
     try {
       final rows = await sb
           .from('rides')
-          .select('*, ride_offers(id,price,status,profiles(name,phone))')
+          .select('*, ride_offers(id,price,status,profiles(name))')
           .eq('rider_id', sb.auth.currentUser!.id)
           .order('created_at', ascending: false)
           .limit(20);
@@ -4167,7 +4188,7 @@ class _RidesScreenState extends State<RidesScreen> {
   }
 
   Future<void> _create() async {
-    final pr = double.tryParse(_price.text.trim());
+    final pr = parseNum(_price.text.trim());
     if (_pickup.text.trim().isEmpty || _dropoff.text.trim().isEmpty || pr == null || pr <= 0) {
       snack(context, t('أدخل نقطة الانطلاق والوجهة والسعر المقترح', 'Enter pickup, dropoff and a proposed price'), err: true);
       return;
@@ -4183,6 +4204,23 @@ class _RidesScreenState extends State<RidesScreen> {
       if (mounted) snack(context, errText(e), err: true);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showContact(String rideId) async {
+    try {
+      final ph = await sb.rpc('ride_contact', params: {'p_ride': rideId});
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text(t('رقم التواصل', 'Contact number')),
+          content: SelectableText('${ph ?? '-'}', style: const TextStyle(fontSize: 20)),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(t('إغلاق', 'Close')))],
+        ),
+      );
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
     }
   }
 
@@ -4258,7 +4296,10 @@ class _RidesScreenState extends State<RidesScreen> {
                     if (st == 'requested' || st == 'accepted')
                       TextButton(onPressed: () => _call('set_ride_status', {'p_ride': r['id'], 'p_status': 'cancelled'}), child: Text(t('إلغاء المشوار', 'Cancel ride'))),
                     if (st == 'accepted' || st == 'on_trip' || st == 'done')
-                      ...offers.where((o) => o['status'] == 'accepted').map((o) => Text('${t('السائق', 'Driver')}: ${(o['profiles'] as Map?)?['name'] ?? ''} (${(o['profiles'] as Map?)?['phone'] ?? ''})')),
+                      ...offers.where((o) => o['status'] == 'accepted').map((o) => Row(children: [
+                            Expanded(child: Text('${t('السائق', 'Driver')}: ${(o['profiles'] as Map?)?['name'] ?? ''}')),
+                            TextButton(onPressed: () => _showContact('${r['id']}'), child: Text(t('رقم السائق', 'Driver phone'))),
+                          ])),
                   ],
                 ),
               ),
@@ -4287,7 +4328,7 @@ class _DriverRidesScreenState extends State<DriverRidesScreen> {
   void initState() {
     super.initState();
     _load();
-    _sub = sb.from('rides').stream(primaryKey: ['id']).listen((_) => _load());
+    _sub = sb.from('rides').stream(primaryKey: ['id']).eq('status', 'requested').listen((_) => _load());
   }
 
   @override
@@ -4325,7 +4366,7 @@ class _DriverRidesScreenState extends State<DriverRidesScreen> {
     );
     if (ok != true) return;
     try {
-      await sb.rpc('make_offer', params: {'p_ride': r['id'], 'p_price': double.tryParse(c.text.trim()) ?? 0});
+      await sb.rpc('make_offer', params: {'p_ride': r['id'], 'p_price': parseNum(c.text.trim()) ?? 0});
       if (mounted) snack(context, t('تم إرسال العرض', 'Offer sent'));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -4485,7 +4526,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
 
   Future<void> _load() async {
     try {
-      final rows = await sb.from('profiles').select('id,name,phone,role,account_type,suspended').order('created_at', ascending: false).limit(300);
+      final rows = await sb.rpc('admin_users');
       if (mounted) setState(() => _rows = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -4563,7 +4604,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
 
   Future<void> _load() async {
     try {
-      final rows = await sb.from('admin_reports').select('*, profiles!admin_reports_reporter_id_fkey(name,phone)').order('created_at', ascending: false).limit(100);
+      final rows = await sb.from('admin_reports').select('*, profiles!admin_reports_reporter_id_fkey(name)').order('created_at', ascending: false).limit(100);
       if (mounted) setState(() => _rows = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -4583,7 +4624,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
             ..._rows.map((r) => Card(
                   child: ListTile(
                     title: Text('${r['title']}'),
-                    subtitle: Text('${r['details'] ?? ''}\n${(r['profiles'] as Map?)?['name'] ?? ''} · ${(r['profiles'] as Map?)?['phone'] ?? ''} · ${r['status']}'),
+                    subtitle: Text('${r['details'] ?? ''}\n${(r['profiles'] as Map?)?['name'] ?? ''} · ${r['status']}'),
                     isThreeLine: true,
                     trailing: r['status'] == 'closed'
                         ? const Icon(Icons.check_circle, color: Colors.green)
@@ -4639,7 +4680,7 @@ class _AdminBookingsTabState extends State<_AdminBookingsTab> {
 
   Future<void> _load() async {
     try {
-      final rows = await sb.from('bookings').select('*, venues(name_ar,name_en), profiles!bookings_user_id_fkey(name,phone)').order('created_at', ascending: false).limit(100);
+      final rows = await sb.from('bookings').select('*, venues(name_ar,name_en), profiles!bookings_user_id_fkey(name)').order('created_at', ascending: false).limit(100);
       if (mounted) setState(() => _rows = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -4674,7 +4715,7 @@ class _AdminBookingsTabState extends State<_AdminBookingsTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('${t(v?['name_ar'] ?? '', v?['name_en'] ?? '')} — ${b['booking_date']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    Text('${p?['name'] ?? ''} (${p?['phone'] ?? ''}) · ${t('الأفراد', 'Guests')}: ${b['guests']} · $st'),
+                    Text('${p?['name'] ?? ''} · ${t('الأفراد', 'Guests')}: ${b['guests']} · $st'),
                     Row(children: [
                       if (st != 'confirmed') FilledButton(onPressed: () => _set('${b['id']}', 'confirmed'), child: Text(t('تأكيد', 'Confirm'))),
                       const SizedBox(width: 8),
@@ -4732,7 +4773,7 @@ class _AdminVenuesTabState extends State<_AdminVenuesTab> {
   }
 
   Future<void> _add() async {
-    final pr = double.tryParse(_price.text.trim());
+    final pr = parseNum(_price.text.trim());
     if (_nameAr.text.trim().isEmpty || _nameEn.text.trim().isEmpty || pr == null) {
       snack(context, t('أدخل الاسمين والسعر', 'Enter both names and a price'), err: true);
       return;
@@ -4806,6 +4847,75 @@ class _AdminVenuesTabState extends State<_AdminVenuesTab> {
               ),
             )),
       ],
+    );
+  }
+}
+
+
+// ======================= HELPERS (v7) =======================
+
+String normDigits(String s) {
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  const fa = '۰۱۲۳۴۵۶۷۸۹';
+  final b = StringBuffer();
+  for (final ch in s.split('')) {
+    final i = ar.indexOf(ch);
+    final j = fa.indexOf(ch);
+    if (i >= 0) {
+      b.write(i);
+    } else if (j >= 0) {
+      b.write(j);
+    } else if (ch == '٫' || ch == '،') {
+      b.write('.');
+    } else {
+      b.write(ch);
+    }
+  }
+  return b.toString();
+}
+
+double? parseNum(String s) => double.tryParse(normDigits(s).replaceAll(',', '.').trim());
+
+String newKey() {
+  final r = Random.secure();
+  String h(int n) => List.generate(n, (_) => r.nextInt(16).toRadixString(16)).join();
+  return '${h(8)}-${h(4)}-4${h(3)}-a${h(3)}-${h(12)}';
+}
+
+Future<Map<String, dynamic>?> findUser(String phone) async {
+  final r = await sb.rpc('find_user', params: {'p_phone': phone});
+  if (r is List && r.isNotEmpty) return Map<String, dynamic>.from(r.first as Map);
+  return null;
+}
+
+String staleText(Map<String, dynamic>? bus) {
+  if (bus == null || bus['status'] != 'en_route') return '';
+  final upd = DateTime.tryParse('${bus['updated_at'] ?? ''}');
+  if (upd == null) return '';
+  final m = DateTime.now().toUtc().difference(upd.toUtc()).inMinutes;
+  return m >= 2 ? '  ⚠ ${t('آخر تحديث منذ', 'Last update')} $m ${t('دقيقة', 'min ago')}' : '';
+}
+
+class UpdateRequiredScreen extends StatelessWidget {
+  const UpdateRequiredScreen({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const AppLogo(),
+              const SizedBox(height: 16),
+              Text(t('يوجد إصدار أحدث من التطبيق', 'A newer version is available'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Text(t('حدّث التطبيق للاستمرار.', 'Please update the app to continue.'), textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
