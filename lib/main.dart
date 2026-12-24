@@ -15,7 +15,23 @@ const String kSupabaseAnonKey = 'sb_publishable_Zik6vfMWUdxgdws1wrshjg_GeiJiqcq'
 const String kMediaBucket = 'eg_masr_media';
 const Color kBlue = Color(0xFF1877F2);
 const Color kGreen = Color(0xFF006A4E);
+String? get uidOrNull => sb.auth.currentUser?.id;
 
+String requireUid(BuildContext context) {
+  final id = sb.auth.currentUser?.id;
+  if (id == null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const AuthGate()),
+          (_) => false,
+        );
+      }
+    });
+    throw StateError('No active session');
+  }
+  return id;
+}
 SupabaseClient get sb => Supabase.instance.client;
 final ValueNotifier<bool> isAr = ValueNotifier<bool>(true);
 String t(String ar, String en) => isAr.value ? ar : en;
