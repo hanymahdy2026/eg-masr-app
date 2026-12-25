@@ -16,8 +16,13 @@ const String kSupabaseAnonKey = 'sb_publishable_Zik6vfMWUdxgdws1wrshjg_GeiJiqcq'
 const String kMediaBucket = 'eg_masr_media';
 const int kBuild = 1; // raise it with every release; the server can force an update through app_settings.min_build
 final ValueNotifier<bool> updateRequired = ValueNotifier<bool>(false);
-const Color kBlue = Color(0xFF1877F2);
-const Color kGreen = Color(0xFF006A4E);
+const Color kNavy = Color(0xFF0B1F3A); // deep navy (headers)
+const Color kBlue = Color(0xFF1E3A8A); // royal indigo (primary)
+const Color kGreen = Color(0xFF0F766E); // emerald teal (success / secondary)
+const Color kGold = Color(0xFFC8A24A); // gold accent (luxury touches)
+const Color kInk = Color(0xFF0F172A);
+const Color kBg = Color(0xFFF5F3EE); // warm ivory background
+const LinearGradient kBrandGradient = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [kNavy, kBlue, kGreen]);
 
 SupabaseClient get sb => Supabase.instance.client;
 final ValueNotifier<bool> isAr = ValueNotifier<bool>(true);
@@ -163,11 +168,7 @@ class EgMasrApp extends StatelessWidget {
           textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
           child: child!,
         ),
-        theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: kBlue),
-          scaffoldBackgroundColor: const Color(0xFFF0F2F5),
-          useMaterial3: true,
-        ),
+        theme: buildTheme(),
         home: ValueListenableBuilder<bool>(
           valueListenable: updateRequired,
           builder: (_, u, __) => u ? const UpdateRequiredScreen() : const AuthGate(),
@@ -332,32 +333,32 @@ class _LoginScreenState extends State<LoginScreen> {
                       }),
                     ),
                     const SizedBox(height: 10),
-                    TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم الكامل', 'Full name'), border: const OutlineInputBorder())),
+                    TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم الكامل', 'Full name'))),
                     const SizedBox(height: 10),
-                    TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: _company ? t('رقم هاتف المفوض', 'Representative phone') : t('رقم الهاتف', 'Phone number'), border: const OutlineInputBorder())),
+                    TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: _company ? t('رقم هاتف المفوض', 'Representative phone') : t('رقم الهاتف', 'Phone number'))),
                     const SizedBox(height: 10),
                     if (_company) ...[
-                      TextField(controller: _cName, decoration: InputDecoration(labelText: t('اسم الشركة', 'Company name'), border: const OutlineInputBorder())),
+                      TextField(controller: _cName, decoration: InputDecoration(labelText: t('اسم الشركة', 'Company name'))),
                       const SizedBox(height: 10),
-                      TextField(controller: _cAddr, decoration: InputDecoration(labelText: t('عنوان الشركة', 'Company address'), border: const OutlineInputBorder())),
+                      TextField(controller: _cAddr, decoration: InputDecoration(labelText: t('عنوان الشركة', 'Company address'))),
                       const SizedBox(height: 10),
-                      TextField(controller: _cTax, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم التسجيل الضريبي', 'Tax registration number'), border: const OutlineInputBorder())),
+                      TextField(controller: _cTax, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم التسجيل الضريبي', 'Tax registration number'))),
                       const SizedBox(height: 10),
-                      TextField(controller: _cRep, decoration: InputDecoration(labelText: t('اسم المفوض من الشركة', 'Authorized representative'), border: const OutlineInputBorder())),
+                      TextField(controller: _cRep, decoration: InputDecoration(labelText: t('اسم المفوض من الشركة', 'Authorized representative'))),
                       const SizedBox(height: 10),
                     ],
                     if (_store) ...[
-                      TextField(controller: _sName, decoration: InputDecoration(labelText: t('اسم المتجر', 'Store name'), border: const OutlineInputBorder())),
+                      TextField(controller: _sName, decoration: InputDecoration(labelText: t('اسم المتجر', 'Store name'))),
                       const SizedBox(height: 10),
-                      TextField(controller: _sCat, decoration: InputDecoration(labelText: t('النشاط (مطعم، سوبرماركت، صيدلية...)', 'Category (restaurant, grocery...)'), border: const OutlineInputBorder())),
+                      TextField(controller: _sCat, decoration: InputDecoration(labelText: t('النشاط (مطعم، سوبرماركت، صيدلية...)', 'Category (restaurant, grocery...)'))),
                       const SizedBox(height: 10),
-                      TextField(controller: _sAddr, decoration: InputDecoration(labelText: t('عنوان المتجر', 'Store address'), border: const OutlineInputBorder())),
+                      TextField(controller: _sAddr, decoration: InputDecoration(labelText: t('عنوان المتجر', 'Store address'))),
                       const SizedBox(height: 10),
                     ],
                   ],
-                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: t('الإيميل', 'Email'), border: const OutlineInputBorder())),
+                  TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: t('الإيميل', 'Email'))),
                   const SizedBox(height: 10),
-                  TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة السر', 'Password'), border: const OutlineInputBorder())),
+                  TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة السر', 'Password'))),
                   if (_signUp)
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
@@ -415,9 +416,8 @@ class _HomeScreenState extends State<HomeScreen> {
       valueListenable: isAr,
       builder: (_, __, ___) => Scaffold(
         appBar: AppBar(
-          backgroundColor: kBlue,
-          foregroundColor: Colors.white,
-          title: const Text('EG MASR', style: TextStyle(fontWeight: FontWeight.bold)),
+          flexibleSpace: Container(decoration: const BoxDecoration(gradient: kBrandGradient)),
+          title: const Text('EG MASR', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.4)),
           actions: [
             IconButton(icon: const Icon(Icons.language), onPressed: () => isAr.value = !isAr.value),
             const NotificationBell(),
@@ -672,6 +672,10 @@ class _FeedTabState extends State<FeedTab> {
   }
 
   Future<void> _forwardToRoom(Map<String, dynamic> post) async {
+    if (post['visibility'] == 'friends' && post['author_id'] != sb.auth.currentUser?.id) {
+      snack(context, t('لا يمكن توجيه منشور خاص بالأصدقاء', 'Friends-only posts cannot be forwarded'), err: true);
+      return;
+    }
     final now = DateTime.now();
     if (_lastForwardAt != null && now.difference(_lastForwardAt!).inSeconds < 2) return;
     try {
@@ -746,7 +750,7 @@ class _FeedTabState extends State<FeedTab> {
               const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: const Color(0xFFF0F2F5), borderRadius: BorderRadius.circular(10)),
+                decoration: BoxDecoration(color: const Color(0xFFF1EFE9), borderRadius: BorderRadius.circular(10)),
                 child: SelectableText(text),
               ),
               const SizedBox(height: 12),
@@ -877,7 +881,13 @@ class _FeedTabState extends State<FeedTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   ListTile(
-                    leading: CircleAvatar(backgroundColor: kBlue, child: Text(initial, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+                    leading: Container(
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(shape: BoxShape.circle, gradient: kBrandGradient, border: Border.all(color: kGold, width: 1.5)),
+                      child: Text(initial, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
+                    ),
                     title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text(p['visibility'] == 'friends' ? t('الأصدقاء', 'Friends') : t('عام', 'Public')),
                     trailing: PopupMenuButton<String>(
@@ -901,20 +911,26 @@ class _FeedTabState extends State<FeedTab> {
                           ? Container(
                               margin: const EdgeInsets.symmetric(horizontal: 12),
                               padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(color: const Color(0xFFF0F2F5), borderRadius: BorderRadius.circular(12)),
+                              decoration: BoxDecoration(color: const Color(0xFFF1EFE9), borderRadius: BorderRadius.circular(12)),
                               child: Row(children: [
                                 const Icon(Icons.play_circle_fill, color: kBlue, size: 32),
                                 const SizedBox(width: 8),
                                 Expanded(child: SelectableText('${p['media_url']}')),
                               ]),
                             )
-                          : Image.network(
-                              '${p['media_url']}',
-                              height: 300,
-                              width: double.infinity,
-                              fit: BoxFit.cover,
-                              cacheHeight: 900,
-                              errorBuilder: (_, __, ___) => const SizedBox(height: 120, child: Center(child: Icon(Icons.broken_image))),
+                          : Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(18),
+                                child: Image.network(
+                                  '${p['media_url']}',
+                                  height: 300,
+                                  width: double.infinity,
+                                  fit: BoxFit.cover,
+                                  cacheHeight: 900,
+                                  errorBuilder: (_, __, ___) => const SizedBox(height: 120, child: Center(child: Icon(Icons.broken_image))),
+                                ),
+                              ),
                             ),
                     ),
                   Padding(
@@ -944,7 +960,7 @@ class _FeedTabState extends State<FeedTab> {
                         ),
                         const Spacer(),
                         IconButton(
-                          icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border, color: saved ? kBlue : null),
+                          icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border, color: saved ? kGold : null),
                           tooltip: t('حفظ', 'Save'),
                           onPressed: () => _toggleSave(id),
                         ),
@@ -1050,10 +1066,10 @@ class _ChatTabState extends State<ChatTab> {
           children: [
             Text(t('محادثة جديدة', 'New chat'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
             const SizedBox(height: 10),
-            TextField(controller: title, decoration: InputDecoration(labelText: t('اسم المحادثة', 'Chat title'), border: const OutlineInputBorder())),
+            TextField(controller: title, decoration: InputDecoration(labelText: t('اسم المحادثة', 'Chat title'))),
             const SizedBox(height: 8),
             Row(children: [
-              Expanded(child: TextField(controller: member, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف العضو (اختياري)', 'Member phone (optional)'), border: const OutlineInputBorder()))),
+              Expanded(child: TextField(controller: member, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف العضو (اختياري)', 'Member phone (optional)')))),
               IconButton(
                 icon: const Icon(Icons.contacts),
                 onPressed: () async {
@@ -1125,7 +1141,7 @@ class _ChatTabState extends State<ChatTab> {
     final canAdd = activeRoom.isNotEmpty && me != null && activeRoom.first['created_by'] == me;
 
     return Container(
-      color: const Color(0xFFEFEAE2),
+      color: const Color(0xFFECE8DF),
       child: Column(
         children: [
           Container(
@@ -1195,7 +1211,8 @@ class _ChatTabState extends State<ChatTab> {
                               margin: const EdgeInsets.symmetric(vertical: 4),
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                               decoration: BoxDecoration(
-                                color: mine ? const Color(0xFFD9FDD3) : Colors.white,
+                                color: mine ? null : Colors.white,
+                                gradient: mine ? const LinearGradient(colors: [kNavy, kBlue]) : null,
                                 borderRadius: BorderRadius.only(
                                   topLeft: const Radius.circular(14),
                                   topRight: const Radius.circular(14),
@@ -1209,11 +1226,11 @@ class _ChatTabState extends State<ChatTab> {
                                 children: [
                                   if (!mine && senderName.isNotEmpty)
                                     Text(senderName, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: kGreen)),
-                                  Text('${m['body'] ?? ''}', style: const TextStyle(fontSize: 14.5)),
+                                  Text('${m['body'] ?? ''}', style: TextStyle(fontSize: 14.5, color: mine ? Colors.white : kInk)),
                                   const SizedBox(height: 2),
                                   Align(
                                     alignment: AlignmentDirectional.centerEnd,
-                                    child: Text(_shortTime(m['created_at']), style: const TextStyle(fontSize: 10.5, color: Colors.black54)),
+                                    child: Text(_shortTime(m['created_at']), style: TextStyle(fontSize: 10.5, color: mine ? Colors.white70 : Colors.black54)),
                                   ),
                                 ],
                               ),
@@ -1238,7 +1255,7 @@ class _ChatTabState extends State<ChatTab> {
                       decoration: InputDecoration(
                         hintText: t('اكتب رسالة...', 'Type a message...'),
                         filled: true,
-                        fillColor: const Color(0xFFF0F2F5),
+                        fillColor: const Color(0xFFF1EFE9),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
                       ),
@@ -1246,7 +1263,7 @@ class _ChatTabState extends State<ChatTab> {
                   ),
                   const SizedBox(width: 8),
                   CircleAvatar(
-                    backgroundColor: kGreen,
+                    backgroundColor: kBlue,
                     child: IconButton(
                       icon: const Icon(Icons.send, color: Colors.white, size: 19),
                       onPressed: _sending ? null : _send,
@@ -1394,9 +1411,7 @@ class _ServicesTabState extends State<ServicesTab> {
                   : t('تم رفض طلب تسجيل الشركة. تواصل مع الإدارة.', 'Your company request was rejected. Contact the admin.')),
             ),
           ),
-        Card(
-          color: kGreen,
-          child: Padding(
+        GradientCard(child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1422,7 +1437,15 @@ class _ServicesTabState extends State<ServicesTab> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(x.icon, size: 34, color: kBlue),
+                          Container(
+                            width: 54,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [kBlue.withValues(alpha: 0.10), kGold.withValues(alpha: 0.28)]),
+                            ),
+                            child: Icon(x.icon, size: 27, color: kBlue),
+                          ),
                           const SizedBox(height: 8),
                           Text(x.label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                         ],
@@ -1528,9 +1551,7 @@ class _WalletScreenState extends State<WalletScreen> {
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          Card(
-            color: kGreen,
-            child: Padding(
+          GradientCard(child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1555,7 +1576,7 @@ class _WalletScreenState extends State<WalletScreen> {
               padding: const EdgeInsets.all(12),
               child: Row(
                 children: [
-                  Expanded(child: TextField(controller: _topup, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('شحن تجريبي (حتى 1000)', 'Demo top-up (max 1000)'), border: const OutlineInputBorder()))),
+                  Expanded(child: TextField(controller: _topup, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('شحن تجريبي (حتى 1000)', 'Demo top-up (max 1000)')))),
                   const SizedBox(width: 8),
                   FilledButton(
                     onPressed: _busy ? null : () => _run(() async {
@@ -1577,7 +1598,7 @@ class _WalletScreenState extends State<WalletScreen> {
                   Text(t('تحويل لمستخدم آخر', 'Send to another user'), style: const TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   Row(children: [
-                    Expanded(child: TextField(controller: _to, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف المستلم (مسجل في التطبيق)', 'Recipient phone (registered)'), border: const OutlineInputBorder()))),
+                    Expanded(child: TextField(controller: _to, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف المستلم (مسجل في التطبيق)', 'Recipient phone (registered)')))),
                     IconButton(
                       icon: const Icon(Icons.contacts),
                       tooltip: t('من جهات الاتصال', 'From contacts'),
@@ -1588,11 +1609,11 @@ class _WalletScreenState extends State<WalletScreen> {
                     ),
                   ]),
                   const SizedBox(height: 8),
-                  TextField(controller: _pin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الرقم السري للتحويل', 'Transfer PIN'), border: const OutlineInputBorder())),
+                  TextField(controller: _pin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الرقم السري للتحويل', 'Transfer PIN'))),
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Expanded(child: TextField(controller: _amt, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('المبلغ', 'Amount'), border: const OutlineInputBorder()))),
+                      Expanded(child: TextField(controller: _amt, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('المبلغ', 'Amount')))),
                       const SizedBox(width: 8),
                       FilledButton(
                         onPressed: _busy ? null : () => _run(() async {
@@ -1635,10 +1656,10 @@ class _WalletScreenState extends State<WalletScreen> {
                   Text(_hasPin ? t('تغيير الرقم السري', 'Change PIN') : t('تعيين رقم سري للتحويل (4 إلى 6 أرقام)', 'Set a transfer PIN (4-6 digits)'), style: const TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   if (_hasPin) ...[
-                    TextField(controller: _oldPin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الرقم السري الحالي', 'Current PIN'), border: const OutlineInputBorder())),
+                    TextField(controller: _oldPin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الرقم السري الحالي', 'Current PIN'))),
                     const SizedBox(height: 8),
                   ],
-                  TextField(controller: _newPin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم سري جديد', 'New PIN'), border: const OutlineInputBorder())),
+                  TextField(controller: _newPin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم سري جديد', 'New PIN'))),
                   const SizedBox(height: 8),
                   FilledButton.tonal(
                     onPressed: _busy ? null : () => _run(() async {
@@ -1661,9 +1682,9 @@ class _WalletScreenState extends State<WalletScreen> {
                   Text(t('حدود التحويل', 'Transfer limits'), style: const TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
                   Row(children: [
-                    Expanded(child: TextField(controller: _dLim, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('اليومي', 'Daily'), border: const OutlineInputBorder()))),
+                    Expanded(child: TextField(controller: _dLim, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('اليومي', 'Daily')))),
                     const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: _mLim, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الشهري', 'Monthly'), border: const OutlineInputBorder()))),
+                    Expanded(child: TextField(controller: _mLim, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الشهري', 'Monthly')))),
                   ]),
                   const SizedBox(height: 8),
                   FilledButton.tonal(
@@ -1850,7 +1871,7 @@ class _SimpleServiceScreenState extends State<SimpleServiceScreen> {
                     if (f.options != null)
                       DropdownButtonFormField<String>(
                         value: _sel[f.key],
-                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
+                        decoration: InputDecoration(labelText: t(f.ar, f.en)),
                         items: f.options!.map((o) => DropdownMenuItem(value: o[0], child: Text(t(o[1], o[2])))).toList(),
                         onChanged: (v) => setState(() => _sel[f.key] = v ?? _sel[f.key]!),
                       )
@@ -1858,7 +1879,7 @@ class _SimpleServiceScreenState extends State<SimpleServiceScreen> {
                       TextField(
                         controller: _c[f.key],
                         keyboardType: f.number ? TextInputType.number : TextInputType.text,
-                        decoration: InputDecoration(labelText: t(f.ar, f.en), border: const OutlineInputBorder()),
+                        decoration: InputDecoration(labelText: t(f.ar, f.en)),
                       ),
                     const SizedBox(height: 8),
                   ],
@@ -2032,7 +2053,7 @@ class _BookingsScreenState extends State<BookingsScreen> {
                     },
                   ),
                   const SizedBox(width: 8),
-                  SizedBox(width: 90, child: TextField(controller: _guests, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الأفراد', 'Guests'), border: const OutlineInputBorder()))),
+                  SizedBox(width: 90, child: TextField(controller: _guests, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الأفراد', 'Guests')))),
                 ],
               ),
             ),
@@ -2296,9 +2317,9 @@ class _AccountScreenState extends State<AccountScreen> {
                   Text('${t('الهاتف', 'Phone')}: ${_p?['phone'] ?? ''}'),
                   Text('${t('نوع الحساب', 'Account type')}: ${_p?['account_type'] == 'company' ? t('شركة', 'Company') : t('شخصي', 'Personal')}'),
                   const SizedBox(height: 10),
-                  TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم', 'Name'), border: const OutlineInputBorder())),
+                  TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم', 'Name'))),
                   const SizedBox(height: 8),
-                  TextField(controller: _bio, decoration: InputDecoration(labelText: t('نبذة', 'Bio'), border: const OutlineInputBorder())),
+                  TextField(controller: _bio, decoration: InputDecoration(labelText: t('نبذة', 'Bio'))),
                   const SizedBox(height: 8),
                   FilledButton(onPressed: _save, child: Text(t('حفظ', 'Save'))),
                 ],
@@ -2311,7 +2332,7 @@ class _AccountScreenState extends State<AccountScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة سر جديدة', 'New password'), border: const OutlineInputBorder())),
+                  TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة سر جديدة', 'New password'))),
                   const SizedBox(height: 8),
                   FilledButton.tonal(onPressed: _changePassword, child: Text(t('تغيير كلمة السر', 'Change password'))),
                 ],
@@ -2471,9 +2492,9 @@ class _BusHubScreenState extends State<BusHubScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(controller: _code, decoration: InputDecoration(labelText: t('كود الباص', 'Bus code'), border: const OutlineInputBorder())),
+                  TextField(controller: _code, decoration: InputDecoration(labelText: t('كود الباص', 'Bus code'))),
                   const SizedBox(height: 8),
-                  TextField(controller: _route, decoration: InputDecoration(labelText: t('خط السير', 'Route name'), border: const OutlineInputBorder())),
+                  TextField(controller: _route, decoration: InputDecoration(labelText: t('خط السير', 'Route name'))),
                   const SizedBox(height: 8),
                   FilledButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: Text(t('إضافة باص', 'Add bus'))),
                 ],
@@ -2707,12 +2728,12 @@ class _StopsTabState extends State<_StopsTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم المحطة', 'Stop name'), border: const OutlineInputBorder())),
+                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم المحطة', 'Stop name'))),
                 const SizedBox(height: 8),
                 Row(children: [
-                  Expanded(child: TextField(controller: _lat, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Latitude', border: const OutlineInputBorder()))),
+                  Expanded(child: TextField(controller: _lat, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Latitude'))),
                   const SizedBox(width: 8),
-                  Expanded(child: TextField(controller: _lng, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Longitude', border: const OutlineInputBorder()))),
+                  Expanded(child: TextField(controller: _lng, keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true), decoration: InputDecoration(labelText: 'Longitude'))),
                 ]),
                 const SizedBox(height: 8),
                 Wrap(spacing: 8, children: [
@@ -2826,10 +2847,10 @@ class _PassengersTabState extends State<_PassengersTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم الموظف', 'Employee name'), border: const OutlineInputBorder())),
+                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم الموظف', 'Employee name'))),
                 const SizedBox(height: 8),
                 Row(children: [
-                  Expanded(child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('هاتف الموظف (مسجل بالتطبيق)', 'Employee phone (registered)'), border: const OutlineInputBorder()))),
+                  Expanded(child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('هاتف الموظف (مسجل بالتطبيق)', 'Employee phone (registered)')))),
                   IconButton(
                     icon: const Icon(Icons.contacts),
                     onPressed: () async {
@@ -2841,7 +2862,7 @@ class _PassengersTabState extends State<_PassengersTab> {
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   value: _stopId,
-                  decoration: InputDecoration(labelText: t('محطة الموظف', 'Employee stop'), border: const OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: t('محطة الموظف', 'Employee stop')),
                   items: _stops.map((s) => DropdownMenuItem(value: '${s['id']}', child: Text('${s['name']} (${'${s['scheduled_time']}'.substring(0, 5)})'))).toList(),
                   onChanged: (v) => setState(() => _stopId = v),
                 ),
@@ -2944,7 +2965,7 @@ class _DriverTabState extends State<_DriverTab> {
                 children: [
                   Text(_driver == null ? t('لا يوجد سائق معيّن', 'No driver assigned') : '${t('السائق', 'Driver')}: ${_driver!['name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
-                  TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('هاتف السائق (مسجل بالتطبيق)', 'Driver phone (registered)'), border: const OutlineInputBorder())),
+                  TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('هاتف السائق (مسجل بالتطبيق)', 'Driver phone (registered)'))),
                   const SizedBox(height: 8),
                   FilledButton(onPressed: _assign, child: Text(t('تعيين سائق', 'Assign driver'))),
                   const SizedBox(height: 4),
@@ -3101,7 +3122,7 @@ class _DriverScreenState extends State<DriverScreen> {
           if (_buses.isNotEmpty)
             DropdownButtonFormField<String>(
               value: _busId,
-              decoration: InputDecoration(labelText: t('الباص', 'Bus'), border: const OutlineInputBorder()),
+              decoration: InputDecoration(labelText: t('الباص', 'Bus')),
               items: _buses.map((b) => DropdownMenuItem(value: '${b['id']}', child: Text('${b['bus_code']} — ${b['route_name']}'))).toList(),
               onChanged: active ? null : (v) => setState(() => _busId = v),
             ),
@@ -3200,9 +3221,11 @@ class AppLogo extends StatelessWidget {
       width: 84,
       height: 84,
       alignment: Alignment.center,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: LinearGradient(colors: [kBlue, kGreen], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        gradient: kBrandGradient,
+        border: Border.all(color: kGold, width: 3),
+        boxShadow: [BoxShadow(color: kNavy.withValues(alpha: 0.3), blurRadius: 16, offset: const Offset(0, 6))],
       ),
       child: const Text('EG', style: TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 1)),
     );
@@ -3386,7 +3409,7 @@ class _StoreScreenState extends State<StoreScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(controller: _addr, decoration: InputDecoration(labelText: t('عنوان التوصيل', 'Delivery address'), border: const OutlineInputBorder())),
+                TextField(controller: _addr, decoration: InputDecoration(labelText: t('عنوان التوصيل', 'Delivery address'))),
                 const SizedBox(height: 8),
                 Text('${t('الإجمالي', 'Total')}: ${_total.toStringAsFixed(2)} ${t('ج.م', 'EGP')} (${t('+ رسوم التوصيل يحددها المتجر', '+ delivery fee set by the store')})'),
                 const SizedBox(height: 8),
@@ -3528,11 +3551,11 @@ class _MerchantProductsTabState extends State<_MerchantProductsTab> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم المنتج', 'Product name'), border: const OutlineInputBorder())),
+                TextField(controller: _name, decoration: InputDecoration(labelText: t('اسم المنتج', 'Product name'))),
                 const SizedBox(height: 8),
-                TextField(controller: _desc, decoration: InputDecoration(labelText: t('وصف (اختياري)', 'Description (optional)'), border: const OutlineInputBorder())),
+                TextField(controller: _desc, decoration: InputDecoration(labelText: t('وصف (اختياري)', 'Description (optional)'))),
                 const SizedBox(height: 8),
-                TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر', 'Price'), border: const OutlineInputBorder())),
+                TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر', 'Price'))),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: () async {
@@ -3926,16 +3949,16 @@ class _PayServicesScreenState extends State<PayServicesScreen> {
                 children: [
                   DropdownButtonFormField<String>(
                     value: _kind,
-                    decoration: InputDecoration(labelText: t('الخدمة', 'Service'), border: const OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: t('الخدمة', 'Service')),
                     items: _kinds.map((k) => DropdownMenuItem(value: k[0], child: Text(t(k[1], k[2])))).toList(),
                     onChanged: (v) => setState(() => _kind = v ?? _kind),
                   ),
                   const SizedBox(height: 8),
-                  TextField(controller: _ref, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم المشترك / العداد / الموبايل', 'Subscriber / meter / mobile number'), border: const OutlineInputBorder())),
+                  TextField(controller: _ref, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم المشترك / العداد / الموبايل', 'Subscriber / meter / mobile number'))),
                   const SizedBox(height: 8),
-                  TextField(controller: _amt, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('المبلغ', 'Amount'), border: const OutlineInputBorder())),
+                  TextField(controller: _amt, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('المبلغ', 'Amount'))),
                   const SizedBox(height: 8),
-                  TextField(controller: _pin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الرقم السري', 'PIN'), border: const OutlineInputBorder())),
+                  TextField(controller: _pin, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الرقم السري', 'PIN'))),
                   const SizedBox(height: 8),
                   FilledButton(onPressed: _busy ? null : _pay, child: Text(t('ادفع', 'Pay'))),
                 ],
@@ -4140,14 +4163,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: t('الإيميل', 'Email'), border: const OutlineInputBorder())),
+          TextField(controller: _email, keyboardType: TextInputType.emailAddress, decoration: InputDecoration(labelText: t('الإيميل', 'Email'))),
           const SizedBox(height: 10),
           FilledButton(onPressed: _busy ? null : _send, child: Text(_sent ? t('إعادة إرسال الكود', 'Resend code') : t('إرسال كود', 'Send code'))),
           if (_sent) ...[
             const SizedBox(height: 20),
-            TextField(controller: _code, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الكود المرسل للبريد', 'Code from email'), border: const OutlineInputBorder())),
+            TextField(controller: _code, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('الكود المرسل للبريد', 'Code from email'))),
             const SizedBox(height: 10),
-            TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة سر جديدة', 'New password'), border: const OutlineInputBorder())),
+            TextField(controller: _pass, obscureText: true, decoration: InputDecoration(labelText: t('كلمة سر جديدة', 'New password'))),
             const SizedBox(height: 10),
             FilledButton(onPressed: _busy ? null : _reset, child: Text(t('تغيير كلمة السر', 'Change password'))),
           ],
@@ -4236,7 +4259,7 @@ class _CommentsScreenState extends State<CommentsScreen> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: Row(children: [
-              Expanded(child: TextField(controller: _ctrl, onSubmitted: (_) => _send(), decoration: InputDecoration(hintText: t('اكتب تعليقاً...', 'Write a comment...'), border: const OutlineInputBorder()))),
+              Expanded(child: TextField(controller: _ctrl, onSubmitted: (_) => _send(), decoration: InputDecoration(hintText: t('اكتب تعليقاً...', 'Write a comment...')))),
               const SizedBox(width: 8),
               IconButton.filled(onPressed: _send, icon: const Icon(Icons.send)),
             ]),
@@ -4317,7 +4340,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Row(children: [
-                Expanded(child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف الصديق', 'Friend phone'), border: const OutlineInputBorder()))),
+                Expanded(child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف الصديق', 'Friend phone')))),
                 IconButton(
                   icon: const Icon(Icons.contacts),
                   onPressed: () async {
@@ -4427,7 +4450,7 @@ class _RoomMembersScreenState extends State<RoomMembersScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Row(children: [
-                  Expanded(child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('إضافة عضو برقم الهاتف', 'Add member by phone'), border: const OutlineInputBorder()))),
+                  Expanded(child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('إضافة عضو برقم الهاتف', 'Add member by phone')))),
                   IconButton(
                     icon: const Icon(Icons.contacts),
                     onPressed: () async {
@@ -4629,16 +4652,16 @@ class _RidesScreenState extends State<RidesScreen> {
                 children: [
                   DropdownButtonFormField<String>(
                     value: _type,
-                    decoration: InputDecoration(labelText: t('نوع المركبة', 'Vehicle'), border: const OutlineInputBorder()),
+                    decoration: InputDecoration(labelText: t('نوع المركبة', 'Vehicle')),
                     items: ['car', 'motorcycle', 'pickup_truck', 'jumbo_truck'].map((v) => DropdownMenuItem(value: v, child: Text(rideTypeLabel(v)))).toList(),
                     onChanged: (v) => setState(() => _type = v ?? _type),
                   ),
                   const SizedBox(height: 8),
-                  TextField(controller: _pickup, decoration: InputDecoration(labelText: t('نقطة الانطلاق', 'Pickup'), border: const OutlineInputBorder())),
+                  TextField(controller: _pickup, decoration: InputDecoration(labelText: t('نقطة الانطلاق', 'Pickup'))),
                   const SizedBox(height: 8),
-                  TextField(controller: _dropoff, decoration: InputDecoration(labelText: t('الوجهة', 'Dropoff'), border: const OutlineInputBorder())),
+                  TextField(controller: _dropoff, decoration: InputDecoration(labelText: t('الوجهة', 'Dropoff'))),
                   const SizedBox(height: 8),
-                  TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر المقترح', 'Proposed price'), border: const OutlineInputBorder())),
+                  TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر المقترح', 'Proposed price'))),
                   const SizedBox(height: 8),
                   FilledButton(onPressed: _busy ? null : _create, child: Text(t('اطلب مشوار', 'Request ride'))),
                 ],
@@ -4930,7 +4953,7 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.all(12),
-            child: TextField(controller: _q, onChanged: (_) => setState(() {}), decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: t('بحث بالاسم أو الهاتف', 'Search name or phone'), border: const OutlineInputBorder())),
+            child: TextField(controller: _q, onChanged: (_) => setState(() {}), decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: t('بحث بالاسم أو الهاتف', 'Search name or phone'))),
           ),
           Expanded(
             child: ListView(
@@ -5185,7 +5208,7 @@ class _AdminVenuesTabState extends State<_AdminVenuesTab> {
               children: [
                 DropdownButtonFormField<String>(
                   value: _cat,
-                  decoration: InputDecoration(labelText: t('النوع', 'Type'), border: const OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: t('النوع', 'Type')),
                   items: [
                     DropdownMenuItem(value: 'hotel', child: Text(t('فندق', 'Hotel'))),
                     DropdownMenuItem(value: 'restaurant', child: Text(t('مطعم', 'Restaurant'))),
@@ -5194,15 +5217,15 @@ class _AdminVenuesTabState extends State<_AdminVenuesTab> {
                   onChanged: (v) => setState(() => _cat = v ?? _cat),
                 ),
                 const SizedBox(height: 8),
-                TextField(controller: _nameAr, decoration: InputDecoration(labelText: t('الاسم بالعربي', 'Arabic name'), border: const OutlineInputBorder())),
+                TextField(controller: _nameAr, decoration: InputDecoration(labelText: t('الاسم بالعربي', 'Arabic name'))),
                 const SizedBox(height: 8),
-                TextField(controller: _nameEn, decoration: InputDecoration(labelText: t('الاسم بالإنجليزي', 'English name'), border: const OutlineInputBorder())),
+                TextField(controller: _nameEn, decoration: InputDecoration(labelText: t('الاسم بالإنجليزي', 'English name'))),
                 const SizedBox(height: 8),
-                TextField(controller: _offerAr, decoration: InputDecoration(labelText: t('العرض بالعربي', 'Offer (Arabic)'), border: const OutlineInputBorder())),
+                TextField(controller: _offerAr, decoration: InputDecoration(labelText: t('العرض بالعربي', 'Offer (Arabic)'))),
                 const SizedBox(height: 8),
-                TextField(controller: _offerEn, decoration: InputDecoration(labelText: t('العرض بالإنجليزي', 'Offer (English)'), border: const OutlineInputBorder())),
+                TextField(controller: _offerEn, decoration: InputDecoration(labelText: t('العرض بالإنجليزي', 'Offer (English)'))),
                 const SizedBox(height: 8),
-                TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر', 'Price'), border: const OutlineInputBorder())),
+                TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر', 'Price'))),
                 const SizedBox(height: 8),
                 FilledButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: Text(t('إضافة مكان', 'Add venue'))),
               ],
@@ -5292,4 +5315,104 @@ class UpdateRequiredScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+// ======================= DESIGN SYSTEM (v8) =======================
+
+class GradientCard extends StatelessWidget {
+  final Widget child;
+  const GradientCard({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        gradient: kBrandGradient,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [BoxShadow(color: kNavy.withValues(alpha: 0.25), blurRadius: 18, offset: const Offset(0, 8))],
+      ),
+      child: child,
+    );
+  }
+}
+
+ThemeData buildTheme() {
+  final scheme = ColorScheme.fromSeed(seedColor: kBlue).copyWith(
+    primary: kBlue,
+    onPrimary: Colors.white,
+    secondary: kGold,
+    tertiary: kGreen,
+    surface: Colors.white,
+  );
+  final radius = BorderRadius.circular(14);
+  OutlineInputBorder border(Color c, double w) => OutlineInputBorder(borderRadius: radius, borderSide: BorderSide(color: c, width: w));
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: kBg,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: kNavy,
+      foregroundColor: Colors.white,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: true,
+      titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
+    ),
+    cardTheme: CardThemeData(
+      color: Colors.white,
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: Colors.black.withValues(alpha: 0.05))),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: const Color(0xFFF4F2EC),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: border(Colors.transparent, 0),
+      enabledBorder: border(Colors.transparent, 0),
+      focusedBorder: border(kBlue, 1.6),
+      errorBorder: border(Colors.red.shade400, 1),
+      focusedErrorBorder: border(Colors.red.shade400, 1.6),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: kBlue,
+        foregroundColor: Colors.white,
+        minimumSize: const Size(0, 48),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: kBlue,
+        minimumSize: const Size(0, 44),
+        side: BorderSide(color: kBlue.withValues(alpha: 0.35)),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: kBlue)),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: Colors.white,
+      elevation: 10,
+      height: 66,
+      indicatorColor: kGold.withValues(alpha: 0.28),
+      labelTextStyle: WidgetStateProperty.resolveWith((st) => TextStyle(fontSize: 12, fontWeight: st.contains(WidgetState.selected) ? FontWeight.w800 : FontWeight.w500, color: st.contains(WidgetState.selected) ? kNavy : Colors.black54)),
+      iconTheme: WidgetStateProperty.resolveWith((st) => IconThemeData(color: st.contains(WidgetState.selected) ? kNavy : Colors.black45)),
+    ),
+    chipTheme: ChipThemeData(
+      shape: const StadiumBorder(),
+      selectedColor: kBlue.withValues(alpha: 0.14),
+      backgroundColor: Colors.white,
+      side: BorderSide(color: Colors.black.withValues(alpha: 0.08)),
+    ),
+    dialogTheme: DialogThemeData(backgroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24))),
+    bottomSheetTheme: const BottomSheetThemeData(backgroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26)))),
+    snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+    listTileTheme: const ListTileThemeData(iconColor: kBlue),
+    pageTransitionsTheme: const PageTransitionsTheme(builders: {
+      TargetPlatform.android: ZoomPageTransitionsBuilder(),
+      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+    }),
+  );
 }
