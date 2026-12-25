@@ -203,9 +203,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _pass = TextEditingController();
   final _name = TextEditingController();
-  final _driverName = TextEditingController();
   final _phone = TextEditingController();
-  final _departureStop = TextEditingController();
   final _cName = TextEditingController();
   final _cAddr = TextEditingController();
   final _cTax = TextEditingController();
@@ -2906,6 +2904,8 @@ class _DriverTab extends StatefulWidget {
 }
 
 class _DriverTabState extends State<_DriverTab> {
+  final _driverName = TextEditingController();
+  final _departureStop = TextEditingController();
   final _phone = TextEditingController();
   Map<String, dynamic>? _driver;
   List<Map<String, dynamic>> _events = [];
@@ -2918,9 +2918,7 @@ class _DriverTabState extends State<_DriverTab> {
 
   @override
   void dispose() {
-    _driverName.dispose();
     _phone.dispose();
-    _departureStop.dispose();
     super.dispose();
   }
 
@@ -3043,7 +3041,6 @@ Future<void> recordBusStopArrival({
       'p_next_stop_id': nextStop?['id'],
     });
   } catch (_) {
-    // Fallback direct insert if RPC not yet deployed
     await sb.from('bus_stop_events').insert({
       'trip_id': tripId,
       'stop_id': stopId,
@@ -3062,6 +3059,8 @@ class DriverScreen extends StatefulWidget {
 }
 
 class _DriverScreenState extends State<DriverScreen> {
+  final _driverName = TextEditingController();
+  final _departureStop = TextEditingController();
   List<Map<String, dynamic>> _buses = [];
   String? _busId;
   String? _tripId;
@@ -3077,6 +3076,8 @@ class _DriverScreenState extends State<DriverScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _driverName.dispose();
+    _departureStop.dispose();
     super.dispose();
   }
 
