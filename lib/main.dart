@@ -133,7 +133,7 @@ Future<String?> pickAndUpload(BuildContext c, {required bool video, required boo
   if (f == null) return null;
   final bytes = await f.readAsBytes();
   final ext = f.name.contains('.') ? f.name.split('.').last.toLowerCase() : (video ? 'mp4' : 'jpg');
-  final path = '${sb.auth.currentUser!.id}/${DateTime.now().millisecondsSinceEpoch}.$ext';
+  final path = '${(sb.auth.currentUser?.id ?? '')}/${DateTime.now().millisecondsSinceEpoch}.$ext';
   await sb.storage.from(kMediaBucket).uploadBinary(path, bytes);
   return sb.storage.from(kMediaBucket).getPublicUrl(path);
 }
@@ -203,7 +203,9 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _pass = TextEditingController();
   final _name = TextEditingController();
+  final _driverName = TextEditingController();
   final _phone = TextEditingController();
+  final _departureStop = TextEditingController();
   final _cName = TextEditingController();
   final _cAddr = TextEditingController();
   final _cTax = TextEditingController();
@@ -1311,7 +1313,7 @@ class _ServicesTabState extends State<ServicesTab> {
       if (mounted) setState(() => _balance = (w?['balance'] as num?)?.toDouble());
     } catch (_) {}
     try {
-      final uid = sb.auth.currentUser!.id;
+      final uid = (sb.auth.currentUser?.id ?? '');
       final p = await sb.from('profiles').select('role').eq('id', uid).maybeSingle();
       final c = await sb.from('companies').select('company_name,status').eq('owner_id', uid).maybeSingle();
       if (mounted) {
@@ -1324,7 +1326,7 @@ class _ServicesTabState extends State<ServicesTab> {
       }
     } catch (_) {}
     try {
-      final m = await sb.from('merchants').select('store_name,status').eq('owner_id', sb.auth.currentUser!.id).maybeSingle();
+      final m = await sb.from('merchants').select('store_name,status').eq('owner_id', (sb.auth.currentUser?.id ?? '')).maybeSingle();
       if (mounted) {
         setState(() {
           _merchantStatus = m?['status'] as String?;
@@ -1333,7 +1335,7 @@ class _ServicesTabState extends State<ServicesTab> {
       }
     } catch (_) {}
     try {
-      final uid = sb.auth.currentUser!.id;
+      final uid = (sb.auth.currentUser?.id ?? '');
       final d = await sb.from('bus_routes').select('id').eq('driver_id', uid).limit(1);
       final pr = await sb.from('bus_passengers').select('id').limit(1);
       if (mounted) {
@@ -1689,7 +1691,7 @@ class _WalletScreenState extends State<WalletScreen> {
                   const SizedBox(height: 8),
                   FilledButton.tonal(
                     onPressed: _busy ? null : () => _run(() async {
-                      await sb.from('wallets').update({'daily_limit': parseNum(_dLim.text.trim()) ?? 0, 'monthly_limit': parseNum(_mLim.text.trim()) ?? 0}).eq('user_id', sb.auth.currentUser!.id);
+                      await sb.from('wallets').update({'daily_limit': parseNum(_dLim.text.trim()) ?? 0, 'monthly_limit': parseNum(_mLim.text.trim()) ?? 0}).eq('user_id', (sb.auth.currentUser?.id ?? ''));
                     }, t('تم حفظ الحدود', 'Limits saved')),
                     child: Text(t('حفظ الحدود', 'Save limits')),
                   ),
@@ -2178,7 +2180,7 @@ class NotificationBell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: sb.from('notifications').stream(primaryKey: ['id']).eq('user_id', sb.auth.currentUser!.id),
+      stream: sb.from('notifications').stream(primaryKey: ['id']).eq('user_id', (sb.auth.currentUser?.id ?? '')),
       builder: (_, snap) {
         final n = (snap.data ?? []).where((x) => x['is_read'] != true).length;
         return IconButton(
@@ -2202,7 +2204,7 @@ class NotificationsScreen extends StatelessWidget {
           TextButton(
             onPressed: () async {
               try {
-                await sb.from('notifications').update({'is_read': true}).eq('user_id', sb.auth.currentUser!.id);
+                await sb.from('notifications').update({'is_read': true}).eq('user_id', (sb.auth.currentUser?.id ?? ''));
               } catch (e) {
                 if (context.mounted) snack(context, errText(e), err: true);
               }
@@ -2212,7 +2214,7 @@ class NotificationsScreen extends StatelessWidget {
         ],
       ),
       body: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: sb.from('notifications').stream(primaryKey: ['id']).eq('user_id', sb.auth.currentUser!.id),
+        stream: sb.from('notifications').stream(primaryKey: ['id']).eq('user_id', (sb.auth.currentUser?.id ?? '')),
         builder: (_, snap) {
           final rows = [...(snap.data ?? [])];
           rows.sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
@@ -2279,7 +2281,7 @@ class _AccountScreenState extends State<AccountScreen> {
 
   Future<void> _save() async {
     try {
-      await sb.from('profiles').update({'name': _name.text.trim(), 'bio': _bio.text.trim()}).eq('id', sb.auth.currentUser!.id);
+      await sb.from('profiles').update({'name': _name.text.trim(), 'bio': _bio.text.trim()}).eq('id', (sb.auth.currentUser?.id ?? ''));
       if (mounted) snack(context, t('تم الحفظ', 'Saved'));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -2695,6 +2697,10 @@ class _StopsTabState extends State<_StopsTab> {
   Future<void> _add() async {
     final la = parseNum(_lat.text.trim());
     final ln = parseNum(_lng.text.trim());
+    if (_stops.length >= 100) {
+      snack(context, t('الحد الأقصى 100 محطة لكل باص', 'Maximum 100 stops per bus reached'), err: true);
+      return;
+    }
     if (_name.text.trim().isEmpty || la == null || ln == null) {
       snack(context, t('أدخل اسم المحطة وإحداثياتها', 'Enter stop name and coordinates'), err: true);
       return;
@@ -2912,7 +2918,9 @@ class _DriverTabState extends State<_DriverTab> {
 
   @override
   void dispose() {
+    _driverName.dispose();
     _phone.dispose();
+    _departureStop.dispose();
     super.dispose();
   }
 
@@ -3014,6 +3022,37 @@ class _MapTabState extends State<_MapTab> {
   Widget build(BuildContext context) => LiveBusMap(busId: widget.busId, stops: _stops);
 }
 
+
+Future<void> recordBusStopArrival({
+  required String busId,
+  required String tripId,
+  required Map<String, dynamic> stop,
+  required List<Map<String, dynamic>> allStops,
+}) async {
+  final stopId = '${stop['id']}';
+  final seq = (stop['seq'] as num?)?.toInt() ?? 0;
+  final nextStop = allStops.cast<Map<String, dynamic>?>().firstWhere(
+    (s) => s != null && ((s['seq'] as num?)?.toInt() ?? 0) == seq + 1,
+    orElse: () => null,
+  );
+  try {
+    await sb.rpc('record_bus_stop_arrival', params: {
+      'p_bus_id': busId,
+      'p_trip_id': tripId,
+      'p_stop_id': stopId,
+      'p_next_stop_id': nextStop?['id'],
+    });
+  } catch (_) {
+    // Fallback direct insert if RPC not yet deployed
+    await sb.from('bus_stop_events').insert({
+      'trip_id': tripId,
+      'stop_id': stopId,
+      'kind': 'arrived',
+      'arrived_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+}
+
 // ======================= BUS: DRIVER MODE =======================
 
 class DriverScreen extends StatefulWidget {
@@ -3043,7 +3082,7 @@ class _DriverScreenState extends State<DriverScreen> {
 
   Future<void> _load() async {
     try {
-      final rows = await sb.from('bus_routes').select().eq('driver_id', sb.auth.currentUser!.id);
+      final rows = await sb.from('bus_routes').select().eq('driver_id', (sb.auth.currentUser?.id ?? ''));
       if (!mounted) return;
       setState(() {
         _buses = List<Map<String, dynamic>>.from(rows);
@@ -3132,6 +3171,22 @@ class _DriverScreenState extends State<DriverScreen> {
             child: Padding(
               padding: const EdgeInsets.all(10),
               child: Text(t('ابقِ التطبيق مفتوحاً والشاشة شغّالة أثناء الرحلة. التتبع في الخلفية قادم.', 'Keep the app open with the screen on during the trip. Background tracking is coming.')),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(t('بيانات السائق ومحطة الانطلاق', 'Driver & departure stop'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  TextField(controller: _driverName, decoration: InputDecoration(labelText: t('اسم السائق', 'Driver name'))),
+                  const SizedBox(height: 8),
+                  TextField(controller: _departureStop, decoration: InputDecoration(labelText: t('محطة الانطلاق', 'Departure stop'))),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -3430,7 +3485,7 @@ class MyOrdersScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(t('طلباتي', 'My orders'))),
       body: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: sb.from('orders').stream(primaryKey: ['id']).eq('customer_id', sb.auth.currentUser!.id),
+        stream: sb.from('orders').stream(primaryKey: ['id']).eq('customer_id', (sb.auth.currentUser?.id ?? '')),
         builder: (_, snap) {
           final rows = [...(snap.data ?? [])];
           rows.sort((a, b) => '${b['created_at']}'.compareTo('${a['created_at']}'));
@@ -3515,7 +3570,7 @@ class _MerchantProductsTabState extends State<_MerchantProductsTab> {
 
   Future<void> _load() async {
     try {
-      final rows = await sb.from('products').select().eq('merchant_id', sb.auth.currentUser!.id).order('created_at', ascending: false);
+      final rows = await sb.from('products').select().eq('merchant_id', (sb.auth.currentUser?.id ?? '')).order('created_at', ascending: false);
       if (mounted) setState(() => _items = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -3615,7 +3670,7 @@ class _MerchantOrdersTabState extends State<_MerchantOrdersTab> {
   void initState() {
     super.initState();
     _load();
-    _sub = sb.from('orders').stream(primaryKey: ['id']).eq('merchant_id', sb.auth.currentUser!.id).listen((_) => _load());
+    _sub = sb.from('orders').stream(primaryKey: ['id']).eq('merchant_id', (sb.auth.currentUser?.id ?? '')).listen((_) => _load());
   }
 
   @override
@@ -3626,7 +3681,7 @@ class _MerchantOrdersTabState extends State<_MerchantOrdersTab> {
 
   Future<void> _load() async {
     try {
-      final rows = await sb.from('orders').select('*, order_items(name,qty,price)').eq('merchant_id', sb.auth.currentUser!.id).order('created_at', ascending: false);
+      final rows = await sb.from('orders').select('*, order_items(name,qty,price)').eq('merchant_id', (sb.auth.currentUser?.id ?? '')).order('created_at', ascending: false);
       if (mounted) setState(() => _orders = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
@@ -4228,7 +4283,7 @@ class _CommentsScreenState extends State<CommentsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final me = sb.auth.currentUser!.id;
+    final me = (sb.auth.currentUser?.id ?? '');
     return Scaffold(
       appBar: AppBar(title: Text(t('التعليقات', 'Comments'))),
       body: Column(
@@ -4360,7 +4415,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                   trailing: IconButton(
                     icon: const Icon(Icons.person_remove),
                     onPressed: () async {
-                      await sb.from('friendships').delete().eq('friend_id', f['friend_id']).eq('owner_id', sb.auth.currentUser!.id);
+                      await sb.from('friendships').delete().eq('friend_id', f['friend_id']).eq('owner_id', (sb.auth.currentUser?.id ?? ''));
                       _load();
                     },
                   ),
@@ -4374,7 +4429,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                   title: Text('${(b['profiles'] as Map?)?['name'] ?? ''}'),
                   trailing: TextButton(
                     onPressed: () async {
-                      await sb.from('blocks').delete().eq('blocked_id', b['blocked_id']).eq('blocker_id', sb.auth.currentUser!.id);
+                      await sb.from('blocks').delete().eq('blocked_id', b['blocked_id']).eq('blocker_id', (sb.auth.currentUser?.id ?? ''));
                       _load();
                     },
                     child: Text(t('إلغاء الحظر', 'Unblock')),
@@ -4555,7 +4610,7 @@ class _RidesScreenState extends State<RidesScreen> {
   void initState() {
     super.initState();
     _load();
-    _subs.add(sb.from('rides').stream(primaryKey: ['id']).eq('rider_id', sb.auth.currentUser!.id).listen((_) => _load()));
+    _subs.add(sb.from('rides').stream(primaryKey: ['id']).eq('rider_id', (sb.auth.currentUser?.id ?? '')).listen((_) => _load()));
     _subs.add(sb.from('ride_offers').stream(primaryKey: ['id']).listen((_) => _load()));
   }
 
@@ -4575,7 +4630,7 @@ class _RidesScreenState extends State<RidesScreen> {
       final rows = await sb
           .from('rides')
           .select('*, ride_offers(id,price,status,profiles(name))')
-          .eq('rider_id', sb.auth.currentUser!.id)
+          .eq('rider_id', (sb.auth.currentUser?.id ?? ''))
           .order('created_at', ascending: false)
           .limit(20);
       if (mounted) setState(() => _rides = List<Map<String, dynamic>>.from(rows));
@@ -4737,7 +4792,7 @@ class _DriverRidesScreenState extends State<DriverRidesScreen> {
   Future<void> _load() async {
     try {
       final o = await sb.from('rides').select().eq('status', 'requested').order('created_at', ascending: false).limit(30);
-      final m = await sb.from('rides').select().eq('driver_id', sb.auth.currentUser!.id).order('created_at', ascending: false).limit(30);
+      final m = await sb.from('rides').select().eq('driver_id', (sb.auth.currentUser?.id ?? '')).order('created_at', ascending: false).limit(30);
       if (!mounted) return;
       setState(() {
         _open = List<Map<String, dynamic>>.from(o);
