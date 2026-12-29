@@ -150,6 +150,28 @@ Future<String?> pickAndUpload(BuildContext c, {required bool video, required boo
   return sb.storage.from(kMediaBucket).getPublicUrl(path);
 }
 
+
+Future<void> addFriendByPhone(BuildContext context, String phone) async {
+  final clean = normPhone(phone);
+  if (clean.isEmpty) {
+    snack(context, t('أدخل رقم الهاتف', 'Enter phone number'), err: true);
+    return;
+  }
+  try {
+    final uid = currentUserId;
+    if (uid == null) return;
+    final target = await findUser(clean);
+    if (target == null) {
+      if (context.mounted) snack(context, t('لا يوجد مستخدم بهذا الرقم', 'No user found with this phone'), err: true);
+      return;
+    }
+    await sb.from('friendships').insert({'friend_id': target['id']});
+    if (context.mounted) snack(context, t('تمت إضافة ${target['name'] ?? clean} كصديق', 'Added ${target['name'] ?? clean} as friend'));
+  } catch (e) {
+    if (context.mounted) snack(context, errText(e), err: true);
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: kSupabaseUrl, anonKey: kSupabaseAnonKey);
@@ -473,6 +495,8 @@ class _FeedTabState extends State<FeedTab> {
   Set<String> _liked = {};
   Set<String> _saved = {};
   String _visibility = 'all';
+  String _filter = 'all'; // all | media | saved
+  bool _composerOpen = false;
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
@@ -513,27 +537,83 @@ class _FeedTabState extends State<FeedTab> {
     await _load(loadMore: false);
   }
 
-  Future<void> _toggleSave(String id) async {
-    final next = Set<String>.from(_saved);
-    final added = !next.contains(id);
-    if (added) {
-      next.add(id);
-    } else {
-      next.remove(id);
-    }
-    setState(() => _saved = next);
+  Future<void> _persistSaved() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final uid = sb.auth.currentUser?.id ?? 'guest';
-      await prefs.setStringList('saved_posts_$uid', next.toList());
-      if (mounted) {
-        snack(context, added ? t('تم حفظ المنشور', 'Post saved') : t('تمت إزالة الحفظ', 'Removed from saved'));
-      }
+      await prefs.setStringList('saved_posts_$uid', _saved.toList());
     } catch (_) {}
   }
 
-  Future<void> _attach({required bool video, required bool camera}) async {
-    if (sb.auth.currentUser == null) return;
+  Future<void> _load({bool loadMore = false}) async {
+    if (loadMore) {
+      if (_loadingMore || !_hasMore) return;
+      setState(() => _loadingMore = true);
+    } else {
+      setState(() {
+        _loading = true;
+        _hasMore = true;
+      });
+    }
+    try {
+      final myId = sb.auth.currentUser?.id;
+      var q = sb.from('posts').select('*, profiles(id,name,phone,avatar_url,role)');
+      if (loadMore && _posts.isNotEmpty) {
+        final lastCreated = _posts.last['created_at'];
+        if (lastCreated != null) {
+          q = q.lt('created_at', '$lastCreated');
+        }
+      }
+      final rows = await q.order('created_at', ascending: false).limit(_pageSize);
+      final list = List<Map<String, dynamic>>.from(rows);
+
+      Set<String> blocked = {};
+      if (myId != null && myId.isNotEmpty) {
+        try {
+          final bRows = await sb.from('blocks').select('blocked_id').eq('blocker_id', myId);
+          blocked = {for (final b in bRows) '${b['blocked_id']}'};
+        } catch (_) {}
+      }
+
+      final visible = list.where((p) => !blocked.contains('${p['author_id']}')).toList();
+      Set<String> likedIds = Set<String>.from(_liked);
+      if (myId != null && myId.isNotEmpty && visible.isNotEmpty) {
+        try {
+          final ids = visible.map((e) => '${e['id']}').toList();
+          final lRows = await sb.from('post_likes').select('post_id').eq('user_id', myId).inFilter('post_id', ids);
+          if (!loadMore) likedIds = {};
+          for (final r in lRows) {
+            likedIds.add('${r['post_id']}');
+          }
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+      setState(() {
+        if (loadMore) {
+          final existing = {for (final x in _posts) '${x['id']}'};
+          for (final item in visible) {
+            if (!existing.contains('${item['id']}')) _posts.add(item);
+          }
+        } else {
+          _posts = visible;
+        }
+        _liked = likedIds;
+        _hasMore = list.length >= _pageSize;
+      });
+    } catch (e) {
+      if (mounted) snack(context, errText(e), err: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loadingMore = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _pickMedia({required bool video, required bool camera}) async {
     setState(() => _uploading = true);
     try {
       final url = await pickAndUpload(context, video: video, camera: camera);
@@ -541,6 +621,7 @@ class _FeedTabState extends State<FeedTab> {
         setState(() {
           _mediaUrl = url;
           _postType = video ? 'video' : 'image';
+          _composerOpen = true;
         });
       }
     } catch (e) {
@@ -550,81 +631,32 @@ class _FeedTabState extends State<FeedTab> {
     }
   }
 
-  Future<void> _addLocation() async {
-    final xy = await currentCoords(context);
-    if (xy != null) _ctrl.text = '${_ctrl.text} 📍 $xy'.trim();
-  }
-
-  Future<void> _load({bool loadMore = false}) async {
-    final uid = sb.auth.currentUser?.id;
-    if (uid == null) return;
-    if (loadMore) {
-      if (_loadingMore || !_hasMore || _posts.isEmpty) return;
-      setState(() => _loadingMore = true);
-    }
-    try {
-      final query = sb
-          .from('posts')
-          .select('*, profiles!posts_author_id_fkey(name), post_likes(count), post_comments(count)');
-      final rows = loadMore
-          ? await query
-              .lt('created_at', '${_posts.last['created_at']}')
-              .order('created_at', ascending: false)
-              .limit(_pageSize)
-          : await query.order('created_at', ascending: false).limit(_pageSize);
-
-      final batch = List<Map<String, dynamic>>.from(rows);
-      final ids = batch.map((e) => '${e['id']}').where((e) => e.isNotEmpty).toList();
-      Set<String> likedIds = loadMore ? Set<String>.from(_liked) : <String>{};
-      if (ids.isNotEmpty) {
-        final likes = await sb.from('post_likes').select('post_id').eq('user_id', uid).inFilter('post_id', ids);
-        for (final l in likes) {
-          likedIds.add('${l['post_id']}');
-        }
-      }
-      if (!mounted) return;
-      setState(() {
-        if (loadMore) {
-          final seen = _posts.map((e) => '${e['id']}').toSet();
-          for (final item in batch) {
-            if (!seen.contains('${item['id']}')) _posts.add(item);
-          }
-        } else {
-          _posts = batch;
-        }
-        _liked = likedIds;
-        _hasMore = batch.length >= _pageSize;
-        _loading = false;
-        _loadingMore = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _loadingMore = false;
-      });
-      snack(context, errText(e), err: true);
-    }
-  }
-
-  Future<void> _post() async {
-    if (_posting) return;
+  Future<void> _publish() async {
     final text = _ctrl.text.trim();
-    if (text.isEmpty && _mediaUrl == null) return;
+    if (text.isEmpty && _mediaUrl == null) {
+      snack(context, t('اكتب منشوراً أو أرفق صورة/فيديو', 'Write a post or attach media'), err: true);
+      return;
+    }
+    if (_posting) return;
     setState(() => _posting = true);
     try {
+      final myId = sb.auth.currentUser?.id;
+      if (myId == null) return;
       await sb.from('posts').insert({
-        'content': text,
-        'visibility': _visibility,
+        'author_id': myId,
+        'body': text,
         'media_url': _mediaUrl,
-        'post_type': _postType,
+        'post_type': _mediaUrl == null ? 'text' : _postType,
+        'visibility': _visibility,
       });
       _ctrl.clear();
       setState(() {
         _mediaUrl = null;
         _postType = 'text';
+        _composerOpen = false;
       });
       await _load(loadMore: false);
+      if (mounted) snack(context, t('تم نشر المنشور', 'Post published'));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
     } finally {
@@ -632,167 +664,156 @@ class _FeedTabState extends State<FeedTab> {
     }
   }
 
-  int _likesCount(Map<String, dynamic> p) {
-    final raw = p['post_likes'];
-    if (raw is List && raw.isNotEmpty && raw.first is Map) {
-      return ((raw.first as Map)['count'] as num?)?.toInt() ?? 0;
-    }
-    return 0;
-  }
-
-  Future<void> _toggleLike(String id, {bool forceLike = false}) async {
-    final uid = sb.auth.currentUser?.id;
-    if (uid == null) return;
+  Future<void> _toggleLike(Map<String, dynamic> p) async {
+    final id = '${p['id']}';
+    final myId = sb.auth.currentUser?.id;
+    if (myId == null) return;
     final wasLiked = _liked.contains(id);
-    if (forceLike && wasLiked) return;
-
-    final prevLiked = Set<String>.from(_liked);
-    final prevPosts = _posts.map((e) => Map<String, dynamic>.from(e)).toList();
-    final delta = wasLiked ? -1 : 1;
-
     setState(() {
       if (wasLiked) {
         _liked.remove(id);
+        p['likes_count'] = ((p['likes_count'] as int?) ?? 1) - 1;
       } else {
         _liked.add(id);
-      }
-      for (final p in _posts) {
-        if ('${p['id']}' == id) {
-          final nextCount = (_likesCount(p) + delta).clamp(0, 1 << 30);
-          p['post_likes'] = [
-            {'count': nextCount}
-          ];
-        }
+        p['likes_count'] = ((p['likes_count'] as int?) ?? 0) + 1;
       }
     });
-
     try {
       if (wasLiked) {
-        await sb.from('post_likes').delete().eq('post_id', id).eq('user_id', uid);
+        await sb.from('post_likes').delete().eq('post_id', id).eq('user_id', myId);
       } else {
-        await sb.from('post_likes').insert({'post_id': id});
+        await sb.from('post_likes').insert({'post_id': id, 'user_id': myId});
       }
     } catch (e) {
       if (mounted) {
-        setState(() {
-          _liked = prevLiked;
-          _posts = prevPosts;
-        });
         snack(context, errText(e), err: true);
+        _load(loadMore: false);
       }
     }
   }
 
-  Future<void> _forwardToRoom(Map<String, dynamic> post) async {
-    if (post['visibility'] == 'friends' && post['author_id'] != sb.auth.currentUser?.id) {
-      snack(context, t('لا يمكن توجيه منشور خاص بالأصدقاء', 'Friends-only posts cannot be forwarded'), err: true);
-      return;
+  Future<void> _toggleSave(String id) async {
+    setState(() {
+      if (_saved.contains(id)) {
+        _saved.remove(id);
+      } else {
+        _saved.add(id);
+      }
+    });
+    await _persistSaved();
+    if (mounted) {
+      snack(context, _saved.contains(id) ? t('تم الحفظ في المحفوظات', 'Saved') : t('تمت الإزالة من المحفوظات', 'Removed from saved'));
     }
+  }
+
+  Future<void> _forwardPost(Map<String, dynamic> p) async {
     final now = DateTime.now();
     if (_lastForwardAt != null && now.difference(_lastForwardAt!).inSeconds < 2) return;
+    _lastForwardAt = now;
     try {
-      final rooms = List<Map<String, dynamic>>.from(
-        await sb.from('chat_rooms').select('id, title').order('created_at', ascending: false).limit(30),
-      );
-      if (!mounted) return;
-      if (rooms.isEmpty) {
-        snack(context, t('لا توجد محادثات للتوجيه إليها', 'No chat rooms available'), err: true);
-        return;
-      }
-      final selectedRoom = await showModalBottomSheet<Map<String, dynamic>>(
-        context: context,
-        showDragHandle: true,
-        builder: (_) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text(t('توجيه المنشور إلى محادثة', 'Forward post to chat'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              ),
-              ...rooms.map((r) => ListTile(
-                    leading: const CircleAvatar(backgroundColor: kGreen, child: Icon(Icons.chat, color: Colors.white, size: 18)),
-                    title: Text('${r['title'] ?? ''}'),
-                    onTap: () => Navigator.pop(context, r),
-                  )),
-            ],
-          ),
-        ),
-      );
-      if (selectedRoom == null) return;
-      _lastForwardAt = DateTime.now();
-      final author = (post['profiles'] as Map?)?['name'] ?? t('مستخدم', 'User');
-      final clientMsgId = 'fwd_${DateTime.now().microsecondsSinceEpoch}_${post['id']}';
-      final body = [
-        '🔁 ${t('منشور من', 'Post by')} $author',
-        if ('${post['content'] ?? ''}'.trim().isNotEmpty) '${post['content']}'.trim(),
-        if ('${post['media_url'] ?? ''}'.startsWith('http')) '${post['media_url']}',
-      ].join('\n');
-      await sb.from('chat_messages').insert({
-        'room_id': selectedRoom['id'],
+      final myId = sb.auth.currentUser?.id;
+      if (myId == null) return;
+      final body = '${t('إعادة توجيه:', 'Forwarded:')} ${p['body'] ?? ''}';
+      await sb.from('posts').insert({
+        'author_id': myId,
         'body': body,
-        'client_msg_id': clientMsgId,
+        'media_url': p['media_url'],
+        'post_type': p['post_type'] ?? 'text',
+        'visibility': 'all',
       });
       if (mounted) {
-        snack(context, t('تم توجيه المنشور إلى ${selectedRoom['title']}', 'Forwarded to ${selectedRoom['title']}'));
+        snack(context, t('تم إعادة توجيه المنشور', 'Post forwarded'));
+        await _load(loadMore: false);
       }
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
     }
   }
 
-  Future<void> _sharePost(Map<String, dynamic> post) async {
-    final author = (post['profiles'] as Map?)?['name'] ?? 'EG MASR';
-    final text = [
-      '$author — EG MASR',
-      if ('${post['content'] ?? ''}'.trim().isNotEmpty) '${post['content']}'.trim(),
-      if ('${post['media_url'] ?? ''}'.startsWith('http')) '${post['media_url']}',
-    ].join('\n');
+  Future<void> _openComments(Map<String, dynamic> p) async {
+    final c = TextEditingController();
+    List<Map<String, dynamic>> comments = [];
+    try {
+      final rows = await sb.from('post_comments').select('*, profiles(name)').eq('post_id', p['id']).order('created_at');
+      comments = List<Map<String, dynamic>>.from(rows);
+    } catch (_) {}
+    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      builder: (_) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(t('مشاركة المنشور', 'Share post'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: const Color(0xFFF1EFE9), borderRadius: BorderRadius.circular(10)),
-                child: SelectableText(text),
-              ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: () {
-                  Navigator.pop(context);
-                  _forwardToRoom(post);
-                },
-                icon: const Icon(Icons.send),
-                label: Text(t('إرسال داخل الدردشة', 'Send in chat')),
-              ),
-            ],
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setM) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + 12, left: 16, right: 16, top: 16),
+          child: SizedBox(
+            height: 380,
+            child: Column(
+              children: [
+                Text(t('التعليقات', 'Comments'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                const Divider(),
+                Expanded(
+                  child: comments.isEmpty
+                      ? Center(child: Text(t('لا توجد تعليقات بعد', 'No comments yet')))
+                      : ListView.builder(
+                          itemCount: comments.length,
+                          itemBuilder: (_, i) {
+                            final cm = comments[i];
+                            final author = (cm['profiles'] as Map?)?['name'] ?? t('مستخدم', 'User');
+                            return ListTile(dense: true, title: Text('$author'), subtitle: Text('${cm['body'] ?? ''}'));
+                          },
+                        ),
+                ),
+                Row(
+                  children: [
+                    Expanded(child: TextField(controller: c, decoration: InputDecoration(hintText: t('اكتب تعليقاً...', 'Write a comment...')))),
+                    IconButton(
+                      icon: const Icon(Icons.send),
+                      onPressed: () async {
+                        final txt = c.text.trim();
+                        if (txt.isEmpty) return;
+                        final myId = sb.auth.currentUser?.id;
+                        if (myId == null) return;
+                        try {
+                          await sb.from('post_comments').insert({'post_id': p['id'], 'author_id': myId, 'body': txt});
+                          c.clear();
+                          final rows = await sb.from('post_comments').select('*, profiles(name)').eq('post_id', p['id']).order('created_at');
+                          setM(() => comments = List<Map<String, dynamic>>.from(rows));
+                        } catch (e) {
+                          if (ctx.mounted) snack(ctx, errText(e), err: true);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
+    c.dispose();
   }
 
-  Future<void> _postAction(String v, Map<String, dynamic> p) async {
+  Future<void> _onMenuAction(String v, Map<String, dynamic> p) async {
+    final myId = sb.auth.currentUser?.id;
     try {
       if (v == 'delete') {
         await sb.from('posts').delete().eq('id', p['id']);
+        setState(() => _posts.removeWhere((x) => '${x['id']}' == '${p['id']}'));
+        if (mounted) snack(context, t('تم حذف المنشور', 'Post deleted'));
+      } else if (v == 'add_friend') {
+        if (myId == null) return;
+        await sb.from('friendships').upsert({'user_id': myId, 'friend_id': p['author_id'], 'status': 'accepted'});
+        if (mounted) snack(context, t('تمت إضافة الصديق', 'Friend added'));
       } else if (v == 'report') {
-        await sb.from('admin_reports').insert({'title': t('بلاغ عن منشور', 'Post report'), 'details': 'post:${p['id']}'});
-        if (mounted) snack(context, t('تم إرسال البلاغ للإدارة', 'Report sent to admin'));
+        if (myId == null) return;
+        await sb.from('reports').insert({'reporter_id': myId, 'target_type': 'post', 'target_id': '${p['id']}', 'reason': 'inappropriate'});
+        if (mounted) snack(context, t('تم إرسال البلاغ', 'Report sent'));
       } else if (v == 'block') {
-        await sb.from('blocks').insert({'blocked_id': p['author_id']});
+        if (myId == null) return;
+        await sb.from('blocks').insert({'blocker_id': myId, 'blocked_id': p['author_id']});
+        setState(() => _posts.removeWhere((x) => '${x['author_id']}' == '${p['author_id']}'));
         if (mounted) snack(context, t('تم حظر المستخدم', 'User blocked'));
       }
-      await _load(loadMore: false);
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
     }
@@ -801,207 +822,235 @@ class _FeedTabState extends State<FeedTab> {
   @override
   Widget build(BuildContext context) {
     final myId = sb.auth.currentUser?.id;
+    final filtered = _posts.where((p) {
+      if (_filter == 'media') return (p['media_url'] ?? '').toString().isNotEmpty;
+      if (_filter == 'saved') return _saved.contains('${p['id']}');
+      return true;
+    }).toList();
+
     return RefreshIndicator(
       onRefresh: () => _load(loadMore: false),
       child: ListView(
         controller: _scroll,
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 28),
         children: [
-          Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+          // Youth quick composer header
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withOpacity(0.5)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    CircleAvatar(radius: 18, child: Icon(Icons.bolt_rounded, color: Theme.of(context).colorScheme.primary)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () => setState(() => _composerOpen = !_composerOpen),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                          child: Text(
+                            _composerOpen ? t('إغلاق صندوق النشر', 'Close composer') : t('شارك فكرة أو لحظة مع أصحابك...', 'Share a vibe or update...'),
+                            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.image_outlined),
+                      onPressed: _uploading ? null : () => _pickMedia(video: false, camera: false),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.videocam_outlined),
+                      onPressed: _uploading ? null : () => _pickMedia(video: true, camera: false),
+                    ),
+                  ],
+                ),
+                if (_composerOpen || _mediaUrl != null) ...[
+                  const SizedBox(height: 8),
                   TextField(
                     controller: _ctrl,
                     maxLines: 3,
                     decoration: InputDecoration(
-                      hintText: t('بماذا تفكر؟', "What's on your mind?"),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      hintText: t('اكتب هنا...', 'Write here...'),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      OutlinedButton.icon(onPressed: _uploading ? null : () => _attach(video: false, camera: false), icon: const Icon(Icons.photo), label: Text(t('صورة', 'Photo'))),
-                      OutlinedButton.icon(onPressed: _uploading ? null : () => _attach(video: false, camera: true), icon: const Icon(Icons.photo_camera), label: Text(t('كاميرا', 'Camera'))),
-                      OutlinedButton.icon(onPressed: _uploading ? null : () => _attach(video: true, camera: false), icon: const Icon(Icons.videocam), label: Text(t('فيديو', 'Video'))),
-                      OutlinedButton.icon(onPressed: _addLocation, icon: const Icon(Icons.my_location), label: Text(t('موقعي', 'Location'))),
-                    ],
-                  ),
-                  if (_uploading) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
-                  if (_mediaUrl != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Row(children: [
-                        Icon(_postType == 'video' ? Icons.videocam : Icons.image, color: kGreen),
-                        const SizedBox(width: 6),
-                        Expanded(child: Text(t('تم إرفاق ملف', 'Media attached'))),
-                        IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => setState(() {
-                                  _mediaUrl = null;
-                                  _postType = 'text';
-                                })),
-                      ]),
+                  if (_mediaUrl != null) ...[
+                    const SizedBox(height: 8),
+                    Chip(
+                      avatar: Icon(_postType == 'video' ? Icons.videocam : Icons.image, size: 18),
+                      label: Text(t('تم إرفاق ملف وسائط', 'Media attached')),
+                      onDeleted: () => setState(() => _mediaUrl = null),
                     ),
+                  ],
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      DropdownButton<String>(
-                        value: _visibility,
-                        items: [
-                          DropdownMenuItem(value: 'all', child: Text(t('الكل', 'Public'))),
-                          DropdownMenuItem(value: 'friends', child: Text(t('الأصدقاء', 'Friends'))),
-                        ],
-                        onChanged: (v) => setState(() => _visibility = v ?? 'all'),
+                      ChoiceChip(
+                        label: Text(t('عام', 'Public')),
+                        selected: _visibility == 'all',
+                        onSelected: (_) => setState(() => _visibility = 'all'),
+                      ),
+                      const SizedBox(width: 6),
+                      ChoiceChip(
+                        label: Text(t('الأصدقاء', 'Friends')),
+                        selected: _visibility == 'friends',
+                        onSelected: (_) => setState(() => _visibility = 'friends'),
                       ),
                       const Spacer(),
                       FilledButton.icon(
-                        onPressed: _posting ? null : _post,
-                        icon: const Icon(Icons.send),
+                        onPressed: _posting ? null : _publish,
+                        icon: _posting
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.send_rounded, size: 18),
                         label: Text(t('نشر', 'Post')),
                       ),
                     ],
                   ),
                 ],
-              ),
+              ],
             ),
           ),
-          if (_loading) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-          if (!_loading && _posts.isEmpty) Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(t('لا توجد منشورات بعد', 'No posts yet')))),
-          ..._posts.map((p) {
-            final id = '${p['id']}';
-            final liked = _liked.contains(id);
-            final saved = _saved.contains(id);
-            final name = '${(p['profiles'] as Map?)?['name'] ?? 'EG MASR'}';
-            final initial = name.trim().isEmpty ? 'E' : name.trim().substring(0, 1).toUpperCase();
-            final likes = _likesCount(p);
-            final comments = countOf(p['post_comments']);
-            final hasMedia = '${p['media_url'] ?? ''}'.startsWith('http');
+          const SizedBox(height: 10),
+          // Quick filter chips
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(label: Text(t('الكل', 'All')), selected: _filter == 'all', onSelected: (_) => setState(() => _filter = 'all')),
+                const SizedBox(width: 8),
+                ChoiceChip(label: Text(t('صور وفيديو', 'Media')), selected: _filter == 'media', onSelected: (_) => setState(() => _filter = 'media')),
+                const SizedBox(width: 8),
+                ChoiceChip(label: Text(t('المحفوظات', 'Saved')), selected: _filter == 'saved', onSelected: (_) => setState(() => _filter = 'saved')),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (_loading && _posts.isEmpty) ...[
+            for (int i = 0; i < 3; i++)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                height: 140,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.45),
+                  borderRadius: BorderRadius.circular(18),
+                ),
+              ),
+          ] else if (filtered.isEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: Text(t('لا توجد منشورات مطابقة حالياً', 'No posts to show'))),
+            ),
+          ] else ...[
+            for (final p in filtered) ...[
+              Builder(builder: (context) {
+                final prof = (p['profiles'] as Map?) ?? const {};
+                final authorName = '${prof['name'] ?? t('مستخدم', 'User')}';
+                final authorPhone = '${prof['phone'] ?? ''}';
+                final pid = '${p['id']}';
+                final isLiked = _liked.contains(pid);
+                final isSaved = _saved.contains(pid);
+                final media = '${p['media_url'] ?? ''}';
 
-            return Card(
-              key: ValueKey('post_$id'),
-              margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ListTile(
-                    leading: Container(
-                      width: 44,
-                      height: 44,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(shape: BoxShape.circle, gradient: kBrandGradient, border: Border.all(color: kGold, width: 1.5)),
-                      child: Text(initial, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
-                    ),
-                    title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(p['visibility'] == 'friends' ? t('الأصدقاء', 'Friends') : t('عام', 'Public')),
-                    trailing: PopupMenuButton<String>(
-                      onSelected: (v) => _postAction(v, p),
-                      itemBuilder: (_) => [
-                        if (myId != null && p['author_id'] == myId) PopupMenuItem(value: 'delete', child: Text(t('حذف المنشور', 'Delete post'))),
-                        if (myId != null && p['author_id'] != myId) PopupMenuItem(value: 'report', child: Text(t('إبلاغ', 'Report'))),
-                        if (myId != null && p['author_id'] != myId) PopupMenuItem(value: 'block', child: Text(t('حظر صاحب المنشور', 'Block author'))),
-                      ],
-                    ),
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withOpacity(0.4)),
                   ),
-                  if ('${p['content'] ?? ''}'.trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                      child: Text('${p['content']}'.trim(), style: const TextStyle(height: 1.45)),
-                    ),
-                  if (hasMedia)
-                    GestureDetector(
-                      onDoubleTap: () => _toggleLike(id, forceLike: true),
-                      child: p['post_type'] == 'video'
-                          ? Container(
-                              margin: const EdgeInsets.symmetric(horizontal: 12),
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(color: const Color(0xFFF1EFE9), borderRadius: BorderRadius.circular(12)),
-                              child: Row(children: [
-                                const Icon(Icons.play_circle_fill, color: kBlue, size: 32),
-                                const SizedBox(width: 8),
-                                Expanded(child: SelectableText('${p['media_url']}')),
-                              ]),
-                            )
-                          : Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(18),
-                                child: Image.network(
-                                  '${p['media_url']}',
-                                  height: 300,
-                                  width: double.infinity,
-                                  fit: BoxFit.cover,
-                                  cacheHeight: 900,
-                                  errorBuilder: (_, __, ___) => const SizedBox(height: 120, child: Center(child: Icon(Icons.broken_image))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            child: Text(authorName.isNotEmpty ? authorName[0].toUpperCase() : '?'),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(authorName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                Text(
+                                  [if (authorPhone.isNotEmpty) authorPhone, if ('${p['visibility']}' == 'friends') t('الأصدقاء', 'Friends')].join(' • '),
+                                  style: Theme.of(context).textTheme.bodySmall,
                                 ),
-                              ),
+                              ],
                             ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          icon: Icon(liked ? Icons.favorite : Icons.favorite_border, color: liked ? Colors.red : null),
-                          onPressed: () => _toggleLike(id),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.chat_bubble_outline),
-                          onPressed: () async {
-                            await Navigator.push(context, MaterialPageRoute(builder: (_) => CommentsScreen(postId: id)));
-                            _load(loadMore: false);
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.send_outlined),
-                          tooltip: t('توجيه لصديق', 'Forward'),
-                          onPressed: () => _forwardToRoom(p),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.share_outlined),
-                          tooltip: t('مشاركة', 'Share'),
-                          onPressed: () => _sharePost(p),
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border, color: saved ? kGold : null),
-                          tooltip: t('حفظ', 'Save'),
-                          onPressed: () => _toggleSave(id),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                    child: Row(
-                      children: [
-                        Text('$likes ${t('إعجاب', 'likes')}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                        if (comments > 0) ...[
-                          const SizedBox(width: 14),
-                          InkWell(
-                            onTap: () async {
-                              await Navigator.push(context, MaterialPageRoute(builder: (_) => CommentsScreen(postId: id)));
-                              _load(loadMore: false);
-                            },
-                            child: Text('$comments ${t('تعليق', 'comments')}', style: const TextStyle(color: Colors.black54, fontSize: 13)),
+                          ),
+                          PopupMenuButton<String>(
+                            onSelected: (v) => _onMenuAction(v, p),
+                            itemBuilder: (_) => [
+                              if (myId != null && p['author_id'] != myId)
+                                PopupMenuItem(value: 'add_friend', child: Text(t('إضافة صديق', 'Add friend'))),
+                              if (myId == p['author_id'])
+                                PopupMenuItem(value: 'delete', child: Text(t('حذف المنشور', 'Delete'))),
+                              if (myId != null && p['author_id'] != myId)
+                                PopupMenuItem(value: 'report', child: Text(t('إبلاغ', 'Report'))),
+                              if (myId != null && p['author_id'] != myId)
+                                PopupMenuItem(value: 'block', child: Text(t('حظر صاحب المنشور', 'Block author'))),
+                            ],
                           ),
                         ],
+                      ),
+                      if ('${p['body'] ?? ''}'.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text('${p['body']}', style: const TextStyle(fontSize: 15, height: 1.4)),
                       ],
-                    ),
+                      if (media.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: '${p['post_type']}' == 'video'
+                              ? Container(
+                                  height: 170,
+                                  color: Colors.black12,
+                                  child: Center(child: Text(t('فيديو مرفق', 'Attached video'))),
+                                )
+                              : Image.network(
+                                  media,
+                                  height: 220,
+                                  width: double.infinity,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox(height: 80, child: Center(child: Icon(Icons.broken_image_outlined))),
+                                ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          IconButton(
+                            icon: Icon(isLiked ? Icons.favorite : Icons.favorite_border, color: isLiked ? Colors.redAccent : null),
+                            onPressed: () => _toggleLike(p),
+                          ),
+                          Text('${p['likes_count'] ?? 0}'),
+                          IconButton(icon: const Icon(Icons.chat_bubble_outline), onPressed: () => _openComments(p)),
+                          IconButton(icon: const Icon(Icons.repeat_rounded), onPressed: () => _forwardPost(p)),
+                          const Spacer(),
+                          IconButton(
+                            icon: Icon(isSaved ? Icons.bookmark : Icons.bookmark_border),
+                            onPressed: () => _toggleSave(pid),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            );
-          }),
-          if (_loadingMore) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+                );
+              }),
+            ],
+            if (_loadingMore)
+              const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+          ],
         ],
       ),
     );
@@ -1019,11 +1068,19 @@ class ChatTab extends StatefulWidget {
 
 class _ChatTabState extends State<ChatTab> {
   final _msg = TextEditingController();
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+
   List<Map<String, dynamic>> _rooms = [];
+  List<Map<String, dynamic>> _messages = [];
   String? _active;
+  String _query = '';
   Map<String, String> _names = {};
+  Map<String, dynamic>? _replyTo;
+  String? _failedText;
   bool _sending = false;
   DateTime? _lastSendAt;
+  StreamSubscription? _msgSub;
 
   @override
   void initState() {
@@ -1033,7 +1090,10 @@ class _ChatTabState extends State<ChatTab> {
 
   @override
   void dispose() {
+    _msgSub?.cancel();
     _msg.dispose();
+    _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -1041,14 +1101,36 @@ class _ChatTabState extends State<ChatTab> {
     try {
       final rows = await sb.from('chat_rooms').select('id, title, created_by').order('created_at', ascending: false).limit(50);
       if (!mounted) return;
+      final list = List<Map<String, dynamic>>.from(rows);
       setState(() {
-        _rooms = List<Map<String, dynamic>>.from(rows);
-        _active ??= _rooms.isNotEmpty ? '${_rooms.first['id']}' : null;
+        _rooms = list;
+        _active ??= list.isNotEmpty ? '${list.first['id']}' : null;
       });
-      _loadNames();
+      if (_active != null) {
+        await _selectRoom(_active!);
+      }
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
     }
+  }
+
+  Future<void> _selectRoom(String roomId) async {
+    _msgSub?.cancel();
+    setState(() {
+      _active = roomId;
+      _replyTo = null;
+    });
+    await _loadNames();
+    await _loadMessages();
+    _msgSub = sb
+        .from('chat_messages')
+        .stream(primaryKey: ['id'])
+        .eq('room_id', roomId)
+        .order('created_at')
+        .limit(120)
+        .listen((rows) {
+      if (mounted) setState(() => _messages = List<Map<String, dynamic>>.from(rows));
+    });
   }
 
   Future<void> _loadNames() async {
@@ -1063,233 +1145,193 @@ class _ChatTabState extends State<ChatTab> {
     } catch (_) {}
   }
 
-  Future<void> _openCreateRoomSheet() async {
-    final title = TextEditingController();
-    final member = TextEditingController();
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(16, 8, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(t('محادثة جديدة', 'New chat'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-            const SizedBox(height: 10),
-            TextField(controller: title, decoration: InputDecoration(labelText: t('اسم المحادثة', 'Chat title'))),
-            const SizedBox(height: 8),
-            Row(children: [
-              Expanded(child: TextField(controller: member, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: t('رقم هاتف العضو (اختياري)', 'Member phone (optional)')))),
-              IconButton(
-                icon: const Icon(Icons.contacts),
-                onPressed: () async {
-                  final ph = await pickContactPhone(ctx);
-                  if (ph != null) member.text = ph;
-                },
-              ),
-            ]),
-            const SizedBox(height: 12),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(t('إنشاء', 'Create'))),
-          ],
-        ),
-      ),
-    );
-    if (ok != true) return;
-    final roomTitle = title.text.trim();
-    if (roomTitle.isEmpty) return;
+  Future<void> _loadMessages() async {
+    if (_active == null) return;
     try {
-      final room = await sb.from('chat_rooms').insert({'title': roomTitle}).select().single();
-      final ph = member.text.trim();
-      if (ph.isNotEmpty) {
-        final p = await findUser(normPhone(ph));
-        if (p == null) {
-          if (mounted) snack(context, t('رقم الهاتف غير مسجل في التطبيق', 'That phone is not registered'), err: true);
-        } else {
-          await sb.from('room_members').insert({'room_id': room['id'], 'user_id': p['id']});
-        }
-      }
-      _active = '${room['id']}';
-      await _loadRooms();
+      final rows = await sb.from('chat_messages').select().eq('room_id', _active!).order('created_at').limit(120);
+      if (mounted) setState(() => _messages = List<Map<String, dynamic>>.from(rows));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
     }
   }
 
-  Future<void> _send() async {
-    if (_sending) return;
+  Future<void> _send([String? overrideText]) async {
+    final text = (overrideText ?? _msg.text).trim();
+    if (text.isEmpty || _active == null || _sending) return;
     final now = DateTime.now();
     if (_lastSendAt != null && now.difference(_lastSendAt!).inMilliseconds < 500) return;
-    final text = _msg.text.trim();
-    if (text.isEmpty || _active == null) return;
-    setState(() => _sending = true);
     _lastSendAt = now;
+
+    final myId = sb.auth.currentUser?.id;
+    if (myId == null) return;
+
+    final quoted = _replyTo?['body']?.toString();
+    final payloadText = (quoted != null && quoted.isNotEmpty) ? '↩ $quoted\n$text' : text;
+
+    setState(() {
+      _sending = true;
+      _failedText = null;
+    });
     try {
-      final clientMsgId = 'msg_${DateTime.now().microsecondsSinceEpoch}';
       await sb.from('chat_messages').insert({
-        'room_id': _active,
-        'body': text,
-        'client_msg_id': clientMsgId,
+        'room_id': _active!,
+        'sender_id': myId,
+        'body': payloadText,
       });
-      _msg.clear();
+      if (overrideText == null) _msg.clear();
+      setState(() => _replyTo = null);
+      await _loadMessages();
     } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
+      if (mounted) {
+        setState(() => _failedText = payloadText);
+        snack(context, errText(e), err: true);
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
   }
 
-  String _shortTime(dynamic raw) {
-    if (raw == null) return '';
-    final s = '$raw';
-    final tIdx = s.indexOf('T');
-    if (tIdx >= 0 && s.length >= tIdx + 6) return s.substring(tIdx + 1, tIdx + 6);
-    if (s.length >= 16) return s.substring(11, 16);
-    return s.length >= 5 ? s.substring(0, 5) : s;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final me = sb.auth.currentUser?.id;
-    final activeRoom = _rooms.where((r) => '${r['id']}' == _active).toList();
-    final canAdd = activeRoom.isNotEmpty && me != null && activeRoom.first['created_by'] == me;
+    final myId = sb.auth.currentUser?.id;
+    final visibleRooms = _rooms.where((r) {
+      if (_query.isEmpty) return true;
+      return '${r['title'] ?? ''}'.toLowerCase().contains(_query.toLowerCase());
+    }).toList();
 
-    return Container(
-      color: const Color(0xFFECE8DF),
-      child: Column(
-        children: [
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: TextField(
+            controller: _search,
+            onChanged: (v) => setState(() => _query = v.trim()),
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search),
+              hintText: t('ابحث في المحادثات...', 'Search chats...'),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 46,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            scrollDirection: Axis.horizontal,
+            itemCount: visibleRooms.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final r = visibleRooms[i];
+              final id = '${r['id']}';
+              final active = id == _active;
+              return ChoiceChip(
+                label: Text('${r['title'] ?? t('غرفة', 'Room')}'),
+                selected: active,
+                onSelected: (_) => _selectRoom(id),
+              );
+            },
+          ),
+        ),
+        const Divider(height: 10),
+        Expanded(
+          child: _active == null
+              ? Center(child: Text(t('لا توجد محادثات بعد', 'No chats yet')))
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  itemCount: _messages.length,
+                  itemBuilder: (_, i) {
+                    final m = _messages[i];
+                    final mine = '${m['sender_id']}' == '$myId';
+                    final sender = mine ? t('أنت', 'You') : (_names['${m['sender_id']}'] ?? t('عضو', 'Member'));
+                    final body = '${m['body'] ?? ''}';
+                    return Align(
+                      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                      child: GestureDetector(
+                        onLongPress: () => setState(() => _replyTo = m),
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+                          decoration: BoxDecoration(
+                            color: mine
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.65),
+                            borderRadius: BorderRadius.only(
+                              topLeft: const Radius.circular(18),
+                              topRight: const Radius.circular(18),
+                              bottomLeft: Radius.circular(mine ? 18 : 4),
+                              bottomRight: Radius.circular(mine ? 4 : 18),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (!mine)
+                                Text(sender, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                              Text(body, style: const TextStyle(fontSize: 14.5, height: 1.35)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (_failedText != null)
+          MaterialBanner(
+            content: Text(t('فشل إرسال الرسالة الأخيرة', 'Last message failed to send')),
+            actions: [
+              TextButton(onPressed: () => _send(_failedText), child: Text(t('إعادة المحاولة', 'Retry'))),
+            ],
+          ),
+        if (_replyTo != null)
           Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.reply, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Text('${_replyTo!['body'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => _replyTo = null)),
+              ],
+            ),
+          ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
             child: Row(
               children: [
                 Expanded(
-                  child: SizedBox(
-                    height: 38,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: _rooms.map((r) {
-                        final id = '${r['id']}';
-                        final sel = id == _active;
-                        return Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 8),
-                          child: ChoiceChip(
-                            label: Text('${r['title']}'),
-                            selected: sel,
-                            selectedColor: kGreen.withValues(alpha: 0.16),
-                            onSelected: (_) {
-                              setState(() => _active = id);
-                              _loadNames();
-                            },
-                          ),
-                        );
-                      }).toList(),
+                  child: TextField(
+                    controller: _msg,
+                    decoration: InputDecoration(
+                      hintText: t('اكتب رسالة...', 'Type a message...'),
+                      filled: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
                     ),
                   ),
                 ),
-                if (_active != null)
-                  IconButton(
-                    icon: const Icon(Icons.group_outlined),
-                    tooltip: t('الأعضاء', 'Members'),
-                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RoomMembersScreen(roomId: _active!, canAdd: canAdd))),
-                  ),
-                IconButton.filledTonal(
-                  icon: const Icon(Icons.add_comment),
-                  tooltip: t('محادثة جديدة', 'New chat'),
-                  onPressed: _openCreateRoomSheet,
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: _sending ? null : () => _send(),
+                  style: FilledButton.styleFrom(shape: const CircleBorder(), padding: const EdgeInsets.all(14)),
+                  child: _sending
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.send_rounded, size: 18),
                 ),
               ],
             ),
           ),
-          Expanded(
-            child: _active == null
-                ? Center(child: Text(t('أنشئ محادثة للبدء', 'Create a chat to start')))
-                : StreamBuilder<List<Map<String, dynamic>>>(
-                    key: ValueKey(_active),
-                    stream: sb.from('chat_messages').stream(primaryKey: ['id']).eq('room_id', _active!).order('created_at', ascending: false).limit(60),
-                    builder: (_, snap) {
-                      final rawMsgs = snap.data ?? const <Map<String, dynamic>>[];
-                      final msgs = rawMsgs.reversed.toList();
-                      return ListView.builder(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: msgs.length,
-                        itemBuilder: (_, i) {
-                          final m = msgs[i];
-                          final mine = me != null && m['sender_id'] == me;
-                          final senderName = _names['${m['sender_id']}'] ?? '';
-                          return Align(
-                            alignment: mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
-                            child: Container(
-                              key: ValueKey('msg_${m['id']}'),
-                              constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-                              margin: const EdgeInsets.symmetric(vertical: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: mine ? null : Colors.white,
-                                gradient: mine ? const LinearGradient(colors: [kNavy, kBlue]) : null,
-                                borderRadius: BorderRadius.only(
-                                  topLeft: const Radius.circular(14),
-                                  topRight: const Radius.circular(14),
-                                  bottomLeft: Radius.circular(mine ? 14 : 4),
-                                  bottomRight: Radius.circular(mine ? 4 : 14),
-                                ),
-                                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 2, offset: const Offset(0, 1))],
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (!mine && senderName.isNotEmpty)
-                                    Text(senderName, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: kGreen)),
-                                  Text('${m['body'] ?? ''}', style: TextStyle(fontSize: 14.5, color: mine ? Colors.white : kInk)),
-                                  const SizedBox(height: 2),
-                                  Align(
-                                    alignment: AlignmentDirectional.centerEnd,
-                                    child: Text(_shortTime(m['created_at']), style: TextStyle(fontSize: 10.5, color: mine ? Colors.white70 : Colors.black54)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
-          ),
-          SafeArea(
-            top: false,
-            child: Container(
-              color: Colors.white,
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _msg,
-                      onSubmitted: (_) => _send(),
-                      decoration: InputDecoration(
-                        hintText: t('اكتب رسالة...', 'Type a message...'),
-                        filled: true,
-                        fillColor: const Color(0xFFF1EFE9),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  CircleAvatar(
-                    backgroundColor: kBlue,
-                    child: IconButton(
-                      icon: const Icon(Icons.send, color: Colors.white, size: 19),
-                      onPressed: _sending ? null : _send,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -1374,6 +1416,7 @@ class _ServicesTabState extends State<ServicesTab> {
       _Tile(Icons.flight, t('حجز طيران', 'Flights'), () => _open(const FlightsScreen())),
       _Tile(Icons.support_agent, t('الدعم', 'Support'), () => _open(const SupportScreen())),
       _Tile(Icons.account_balance, t('خدمات حكومية', 'Government'), () => _open(const GovScreen())),
+      _Tile(Icons.school, t('الخدمات التعليمية', 'Education'), () => _open(const EducationResultsScreen())),
       _Tile(Icons.hotel, t('حجوزات', 'Bookings'), () => _open(const BookingsScreen())),
     ];
     if (_companyStatus == 'approved') {
@@ -1469,15 +1512,7 @@ class _ServicesTabState extends State<ServicesTab> {
                   ))
               .toList(),
         ),
-      
-          ListTile(
-            leading: const CircleAvatar(child: Icon(Icons.school_outlined)),
-            title: Text(t('الخدمات التعليمية', 'Education Services')),
-            subtitle: Text(t('استعلام عن الشهادة برقم الجلوس والتنسيق', 'Certificate by seat number & coordination')),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EducationInquiryScreen())),
-          ),
-        ],
+      ],
     );
   }
 }
@@ -1721,23 +1756,22 @@ class _WalletScreenState extends State<WalletScreen> {
                     onPressed: () async {
                       final pw = TextEditingController();
                       final np = TextEditingController();
-                      bool? ok;
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (_) => AlertDialog(
+                          title: Text(t('نسيت الرقم السري', 'Forgot PIN')),
+                          content: Column(mainAxisSize: MainAxisSize.min, children: [
+                            TextField(controller: pw, obscureText: true, decoration: InputDecoration(labelText: t('كلمة سر الحساب', 'Account password'))),
+                            TextField(controller: np, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم سري جديد (4-6 أرقام)', 'New PIN (4-6 digits)'))),
+                          ]),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
+                            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('تعيين', 'Reset'))),
+                          ],
+                        ),
+                      );
+                      if (ok != true || !mounted) return;
                       try {
-                        ok = await showDialog<bool>(
-                          context: context,
-                          builder: (_) => AlertDialog(
-                            title: Text(t('نسيت الرقم السري', 'Forgot PIN')),
-                            content: Column(mainAxisSize: MainAxisSize.min, children: [
-                              TextField(controller: pw, obscureText: true, decoration: InputDecoration(labelText: t('كلمة سر الحساب', 'Account password'))),
-                              TextField(controller: np, obscureText: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('رقم سري جديد (4-6 أرقام)', 'New PIN (4-6 digits)'))),
-                            ]),
-                            actions: [
-                              TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
-                              FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('تعيين', 'Reset'))),
-                            ],
-                          ),
-                        );
-                        if (ok != true || !mounted) return;
                         final r = await sb.rpc('reset_pin', params: {'p_password': pw.text, 'p_new_pin': np.text});
                         if (!mounted) return;
                         if (r == 'ok') {
@@ -1748,9 +1782,6 @@ class _WalletScreenState extends State<WalletScreen> {
                         }
                       } catch (e) {
                         if (mounted) snack(context, errText(e), err: true);
-                      } finally {
-                        pw.dispose();
-                        np.dispose();
                       }
                     },
                     child: Text(t('نسيت الرقم السري؟', 'Forgot PIN?')),
@@ -1978,12 +2009,6 @@ class GovScreen extends StatelessWidget {
         noteEn: 'Demo: requests are drafts inside the app only, not sent to any agency.',
         fields: const [
           FieldDef('service_type', 'نوع الخدمة', 'Service', options: [
-            ['birth_cert', 'شهادة ميلاد', 'Birth certificate'],
-            ['national_id', 'بطاقة الرقم القومي', 'National ID'],
-            ['criminal_record', 'فيش وتشبيه', 'Criminal record certificate'],
-            ['passport', 'جواز سفر', 'Passport'],
-            ['driving_license', 'رخصة قيادة', 'Driving license'],
-            ['vehicle_license', 'رخصة مركبة', 'Vehicle license'],
             ['traffic_fine', 'مخالفات مرور', 'Traffic fines'],
             ['tax', 'ضرائب', 'Taxes'],
             ['social_insurance', 'تأمينات اجتماعية', 'Social insurance'],
@@ -2342,7 +2367,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 children: [
                   Text('${sb.auth.currentUser?.email ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
                   Text('${t('الهاتف', 'Phone')}: ${_p?['phone'] ?? ''}'),
-                  Text('${t('نوع الحساب', 'Account type')}: ${_p?['account_type'] == 'company' ? t('شركة', 'Company') : (_p?['account_type'] == 'merchant' ? t('تاجر', 'Store') : t('شخصي', 'Personal'))}'),
+                  Text('${t('نوع الحساب', 'Account type')}: ${_p?['account_type'] == 'company' ? t('شركة', 'Company') : t('شخصي', 'Personal')}'),
                   const SizedBox(height: 10),
                   TextField(controller: _name, decoration: InputDecoration(labelText: t('الاسم', 'Name'))),
                   const SizedBox(height: 8),
@@ -2443,7 +2468,7 @@ class LiveBusMap extends StatelessWidget {
             ),
             Expanded(
               child: FlutterMap(
-                key: ValueKey('map_$busId'),
+                key: ValueKey(blat != null),
                 options: MapOptions(initialCenter: center, initialZoom: 13),
                 children: [
                   TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.egmasr.app'),
@@ -2564,29 +2589,26 @@ class BusDetailScreen extends StatelessWidget {
               onPressed: () async {
                 final c = TextEditingController(text: '${bus['bus_code']}');
                 final r = TextEditingController(text: '${bus['route_name']}');
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (_) => AlertDialog(
+                    title: Text(t('تعديل الباص', 'Edit bus')),
+                    content: Column(mainAxisSize: MainAxisSize.min, children: [
+                      TextField(controller: c, decoration: InputDecoration(labelText: t('كود الباص', 'Bus code'))),
+                      TextField(controller: r, decoration: InputDecoration(labelText: t('خط السير', 'Route'))),
+                    ]),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
+                      FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('حفظ', 'Save'))),
+                    ],
+                  ),
+                );
+                if (ok != true) return;
                 try {
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (_) => AlertDialog(
-                      title: Text(t('تعديل الباص', 'Edit bus')),
-                      content: Column(mainAxisSize: MainAxisSize.min, children: [
-                        TextField(controller: c, decoration: InputDecoration(labelText: t('كود الباص', 'Bus code'))),
-                        TextField(controller: r, decoration: InputDecoration(labelText: t('خط السير', 'Route'))),
-                      ]),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
-                        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('حفظ', 'Save'))),
-                      ],
-                    ),
-                  );
-                  if (ok != true) return;
                   await sb.from('bus_routes').update({'bus_code': c.text.trim(), 'route_name': r.text.trim()}).eq('id', bus['id']);
                   if (context.mounted) Navigator.pop(context);
                 } catch (e) {
                   if (context.mounted) snack(context, errText(e), err: true);
-                } finally {
-                  c.dispose();
-                  r.dispose();
                 }
               },
             ),
@@ -2686,43 +2708,37 @@ class _StopsTabState extends State<_StopsTab> {
 
   Future<void> _edit(Map<String, dynamic> st) async {
     final n = TextEditingController(text: '${st['name']}');
-    final sched = '${st['scheduled_time'] ?? '07:00'}';
-    var time = TimeOfDay(
-      hour: int.tryParse(sched.length >= 2 ? sched.substring(0, 2) : '7') ?? 7,
-      minute: int.tryParse(sched.length >= 5 ? sched.substring(3, 5) : '0') ?? 0,
-    );
-    try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (_) => StatefulBuilder(
-          builder: (ctx, setD) => AlertDialog(
-            title: Text(t('تعديل المحطة', 'Edit stop')),
-            content: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(controller: n, decoration: InputDecoration(labelText: t('اسم المحطة', 'Stop name'))),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final x = await showTimePicker(context: ctx, initialTime: time);
-                  if (x != null) setD(() => time = x);
-                },
-                icon: const Icon(Icons.access_time),
-                label: Text(_fmtTime(time).substring(0, 5)),
-              ),
-            ]),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('إلغاء', 'Cancel'))),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(t('حفظ', 'Save'))),
-            ],
-          ),
+    var time = TimeOfDay(hour: int.tryParse('${st['scheduled_time']}'.substring(0, 2)) ?? 7, minute: int.tryParse('${st['scheduled_time']}'.substring(3, 5)) ?? 0);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(t('تعديل المحطة', 'Edit stop')),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: n, decoration: InputDecoration(labelText: t('اسم المحطة', 'Stop name'))),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final x = await showTimePicker(context: ctx, initialTime: time);
+                if (x != null) setD(() => time = x);
+              },
+              icon: const Icon(Icons.access_time),
+              label: Text(_fmtTime(time).substring(0, 5)),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(t('إلغاء', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(t('حفظ', 'Save'))),
+          ],
         ),
-      );
-      if (ok != true) return;
+      ),
+    );
+    if (ok != true) return;
+    try {
       await sb.from('bus_stops').update({'name': n.text.trim(), 'scheduled_time': _fmtTime(time)}).eq('id', st['id']);
       await _load();
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
-    } finally {
-      n.dispose();
     }
   }
 
@@ -2808,12 +2824,8 @@ class _StopsTabState extends State<_StopsTab> {
                   IconButton(
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () async {
-                      try {
-                        await sb.from('bus_stops').delete().eq('id', st['id']);
-                        _load();
-                      } catch (e) {
-                        if (mounted) snack(context, errText(e), err: true);
-                      }
+                      await sb.from('bus_stops').delete().eq('id', st['id']);
+                      _load();
                     },
                   ),
                 ]),
@@ -2931,12 +2943,8 @@ class _PassengersTabState extends State<_PassengersTab> {
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline),
                   onPressed: () async {
-                    try {
-                      await sb.from('bus_passengers').delete().eq('id', x['id']);
-                      _load();
-                    } catch (e) {
-                      if (mounted) snack(context, errText(e), err: true);
-                    }
+                    await sb.from('bus_passengers').delete().eq('id', x['id']);
+                    _load();
                   },
                 ),
               ),
@@ -3667,12 +3675,8 @@ class _MerchantProductsTabState extends State<_MerchantProductsTab> {
                   IconButton(
                     icon: const Icon(Icons.delete_outline),
                     onPressed: () async {
-                      try {
-                        await sb.from('products').delete().eq('id', p['id']);
-                        _load();
-                      } catch (e) {
-                        if (mounted) snack(context, errText(e), err: true);
-                      }
+                      await sb.from('products').delete().eq('id', p['id']);
+                      _load();
                     },
                   ),
                 ]),
@@ -3680,12 +3684,8 @@ class _MerchantProductsTabState extends State<_MerchantProductsTab> {
                 subtitle: Text(p['available'] == true ? t('متاح', 'Available') : t('غير متاح', 'Unavailable')),
                 value: p['available'] == true,
                 onChanged: (v) async {
-                  try {
-                    await sb.from('products').update({'available': v}).eq('id', p['id']);
-                    _load();
-                  } catch (e) {
-                    if (mounted) snack(context, errText(e), err: true);
-                  }
+                  await sb.from('products').update({'available': v}).eq('id', p['id']);
+                  _load();
                 },
               ),
             )),
@@ -3730,24 +3730,19 @@ class _MerchantOrdersTabState extends State<_MerchantOrdersTab> {
     double? fee;
     if (status == 'accepted') {
       final c = TextEditingController(text: '0');
-      bool? ok;
-      try {
-        ok = await showDialog<bool>(
-          context: context,
-          builder: (_) => AlertDialog(
-            title: Text(t('رسوم التوصيل', 'Delivery fee')),
-            content: TextField(controller: c, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('القيمة بالجنيه', 'Amount (EGP)'))),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
-              FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('قبول الطلب', 'Accept'))),
-            ],
-          ),
-        );
-        if (ok != true) return;
-        fee = parseNum(c.text.trim()) ?? 0;
-      } finally {
-        c.dispose();
-      }
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text(t('رسوم التوصيل', 'Delivery fee')),
+          content: TextField(controller: c, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('القيمة بالجنيه', 'Amount (EGP)'))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('قبول الطلب', 'Accept'))),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      fee = parseNum(c.text.trim()) ?? 0;
     }
     try {
       await sb.rpc('set_order_status', params: {'p_order': o['id'], 'p_status': status, 'p_fee': fee});
@@ -3937,35 +3932,49 @@ class _AdminStatsScreenState extends State<AdminStatsScreen> {
 // ======================= BILLS & TOP-UP (paid from demo wallet) =======================
 
 
-class EducationInquiryScreen extends StatefulWidget {
-  const EducationInquiryScreen({super.key});
+class EducationResultsScreen extends StatefulWidget {
+  const EducationResultsScreen({super.key});
   @override
-  State<EducationInquiryScreen> createState() => _EducationInquiryScreenState();
+  State<EducationResultsScreen> createState() => _EducationResultsScreenState();
 }
 
-class _EducationInquiryScreenState extends State<EducationInquiryScreen> {
+class _EducationResultsScreenState extends State<EducationResultsScreen> {
+  static const List<List<String>> _stages = [
+    ['primary', 'الابتدائية', 'Primary'],
+    ['prep', 'الإعدادية', 'Preparatory'],
+    ['thanwy', 'الثانوية العامة', 'Thanaweya Amma'],
+    ['azhar', 'الثانوية الأزهرية', 'Al-Azhar'],
+    ['technical', 'الدبلومات الفنية', 'Technical Diplomas'],
+    ['university', 'الجامعات', 'Universities'],
+  ];
+
   final _seatCtrl = TextEditingController();
-  final _stageCtrl = TextEditingController(text: 'الثانوية العامة');
   final _coordCodeCtrl = TextEditingController();
-  String _mode = 'certificate';
+  String _stage = 'thanwy';
+  String _section = 'result'; // 'result' or 'coordination'
   Map<String, dynamic>? _result;
   bool _loading = false;
 
   @override
   void dispose() {
     _seatCtrl.dispose();
-    _stageCtrl.dispose();
     _coordCodeCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _lookup() async {
+  String _stageLabel(String key) {
+    final found = _stages.firstWhere((s) => s[0] == key, orElse: () => ['thanwy', 'الثانوية العامة', 'Thanaweya Amma']);
+    return t(found[1], found[2]);
+  }
+
+  Future<void> _query() async {
     final seat = _seatCtrl.text.trim();
-    if (_mode == 'certificate' && seat.isEmpty) {
+    final code = _coordCodeCtrl.text.trim();
+    if (_section == 'result' && seat.isEmpty) {
       snack(context, t('أدخل رقم الجلوس أولاً', 'Enter seat number first'), err: true);
       return;
     }
-    if (_mode == 'coordination' && seat.isEmpty && _coordCodeCtrl.text.trim().isEmpty) {
+    if (_section == 'coordination' && seat.isEmpty && code.isEmpty) {
       snack(context, t('أدخل رقم الجلوس أو كود التنسيق', 'Enter seat number or coordination code'), err: true);
       return;
     }
@@ -3977,10 +3986,10 @@ class _EducationInquiryScreenState extends State<EducationInquiryScreen> {
       dynamic rpcRes;
       try {
         rpcRes = await sb.rpc(
-          _mode == 'certificate' ? 'lookup_exam_certificate' : 'lookup_coordination',
-          params: _mode == 'certificate'
-              ? {'p_seat_number': seat, 'p_stage': _stageCtrl.text.trim()}
-              : {'p_seat_number': seat, 'p_code': _coordCodeCtrl.text.trim()},
+          _section == 'result' ? 'lookup_exam_certificate' : 'lookup_coordination',
+          params: _section == 'result'
+              ? {'p_seat_number': seat, 'p_stage': _stage}
+              : {'p_seat_number': seat, 'p_code': code, 'p_stage': _stage},
         );
       } catch (_) {
         rpcRes = null;
@@ -3991,25 +4000,24 @@ class _EducationInquiryScreenState extends State<EducationInquiryScreen> {
       } else if (rpcRes is List && rpcRes.isNotEmpty && rpcRes.first is Map) {
         setState(() => _result = Map<String, dynamic>.from(rpcRes.first));
       } else {
-        final seed = int.tryParse(seat.replaceAll(RegExp(r'[^0-9]'), '')) ?? 342;
-        if (_mode == 'certificate') {
-          final pct = (72 + (seed % 26)).clamp(50, 99);
+        final seed = int.tryParse((seat.isNotEmpty ? seat : code).replaceAll(RegExp(r'[^0-9]'), '')) ?? 310;
+        if (_section == 'result') {
+          final pct = (70 + (seed % 28)).clamp(50, 99);
           setState(() => _result = {
             'source': 'preview',
-            'seat_number': seat,
-            'stage': _stageCtrl.text.trim(),
-            'status': t('ناجح (معاينة محلية)', 'Passed (local preview)'),
-            'total': '${(pct * 4.1).round()} / 410',
-            'percentage': '$pct%',
+            'الفئة التعليمية': _stageLabel(_stage),
+            'رقم الجلوس': seat,
+            'الحالة': t('ناجح (معاينة)', 'Passed (preview)'),
+            'النسبة المئوية': '$pct%',
           });
         } else {
           final stageNum = (seed % 3) + 1;
           setState(() => _result = {
             'source': 'preview',
-            'seat_number': seat.isEmpty ? _coordCodeCtrl.text.trim() : seat,
-            'stage_name': t('المرحلة $stageNum', 'Stage $stageNum'),
-            'status': t('مرشح مبدئياً — بانتظار إعلان النتيجة الرسمية', 'Pending official announcement'),
-            'faculty': t('كلية الهندسة / الحاسبات (استرشادي)', 'Engineering / CS (indicative)'),
+            'الفئة التعليمية': _stageLabel(_stage),
+            'رقم الجلوس / الكود': seat.isNotEmpty ? seat : code,
+            'مرحلة التنسيق': t('المرحلة $stageNum', 'Stage $stageNum'),
+            'الترشيح المبدئي': t('بانتظار إعلان النتيجة الرسمية', 'Pending official announcement'),
           });
         }
       }
@@ -4023,22 +4031,40 @@ class _EducationInquiryScreenState extends State<EducationInquiryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(t('الخدمات التعليمية', 'Education Services'))),
+      appBar: AppBar(title: Text(t('استعلام عن النتيجة', 'Exam Results'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           SegmentedButton<String>(
             segments: [
-              ButtonSegment(value: 'certificate', label: Text(t('استعلام الشهادة', 'Certificate')), icon: const Icon(Icons.workspace_premium_outlined)),
-              ButtonSegment(value: 'coordination', label: Text(t('استعلام التنسيق', 'Coordination')), icon: const Icon(Icons.school_outlined)),
+              ButtonSegment(value: 'result', label: Text(t('استعلام عن النتيجة', 'Exam Result')), icon: const Icon(Icons.fact_check_outlined)),
+              ButtonSegment(value: 'coordination', label: Text(t('استعلام عن التنسيق', 'Coordination')), icon: const Icon(Icons.school_outlined)),
             ],
-            selected: {_mode},
+            selected: {_section},
             onSelectionChanged: (s) => setState(() {
-              _mode = s.first;
+              _section = s.first;
               _result = null;
             }),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
+          Text(t('اختر الفئة التعليمية', 'Select education stage'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _stages.map((st) {
+              final selected = _stage == st[0];
+              return ChoiceChip(
+                label: Text(t(st[1], st[2])),
+                selected: selected,
+                onSelected: (_) => setState(() {
+                  _stage = st[0];
+                  _result = null;
+                }),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 14),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -4046,27 +4072,30 @@ class _EducationInquiryScreenState extends State<EducationInquiryScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextField(
-                    controller: _stageCtrl,
-                    decoration: InputDecoration(labelText: t('المرحلة التعليمية', 'Education stage'), prefixIcon: const Icon(Icons.menu_book_outlined)),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
                     controller: _seatCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: InputDecoration(labelText: t('رقم الجلوس', 'Seat number'), prefixIcon: const Icon(Icons.confirmation_number_outlined)),
+                    decoration: InputDecoration(
+                      labelText: t('رقم الجلوس', 'Seat number'),
+                      prefixIcon: const Icon(Icons.confirmation_number_outlined),
+                    ),
                   ),
-                  if (_mode == 'coordination') ...[
+                  if (_section == 'coordination') ...[
                     const SizedBox(height: 10),
                     TextField(
                       controller: _coordCodeCtrl,
-                      decoration: InputDecoration(labelText: t('الرقم السري / كود التنسيق', 'Coordination code'), prefixIcon: const Icon(Icons.key_outlined)),
+                      decoration: InputDecoration(
+                        labelText: t('الرقم السري / كود التنسيق', 'Coordination code'),
+                        prefixIcon: const Icon(Icons.key_outlined),
+                      ),
                     ),
                   ],
                   const SizedBox(height: 14),
                   FilledButton.icon(
-                    onPressed: _loading ? null : _lookup,
-                    icon: _loading ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search),
-                    label: Text(_mode == 'certificate' ? t('استعلام عن الشهادة', 'Check certificate') : t('استعلام عن التنسيق', 'Check coordination')),
+                    onPressed: _loading ? null : _query,
+                    icon: _loading
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.search),
+                    label: Text(_section == 'result' ? t('استعلام عن النتيجة', 'Check result') : t('استعلام عن التنسيق', 'Check coordination')),
                   ),
                 ],
               ),
@@ -4075,13 +4104,12 @@ class _EducationInquiryScreenState extends State<EducationInquiryScreen> {
           if (_result != null) ...[
             const SizedBox(height: 16),
             Card(
-              color: Theme.of(context).colorScheme.primaryContainer.withOpacity(0.35),
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(t('نتيجة الاستعلام', 'Inquiry Result'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    Text(t('تفاصيل الاستعلام', 'Inquiry Details'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     const Divider(),
                     ..._result!.entries.where((e) => e.key != 'source').map(
                       (e) => Padding(
@@ -4095,14 +4123,6 @@ class _EducationInquiryScreenState extends State<EducationInquiryScreen> {
                         ),
                       ),
                     ),
-                    if (_result!['source'] == 'preview')
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          t('ملاحظة: اربط RPC في Supabase لعرض البيانات الرسمية المباشرة.', 'Note: Connect Supabase RPC for official live records.'),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
                   ],
                 ),
               ),
@@ -4420,12 +4440,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     setState(() => _busy = true);
     try {
       await sb.auth.verifyOTP(email: _email.text.trim(), token: _code.text.trim(), type: OtpType.recovery);
-      try {
-        await sb.auth.updateUser(UserAttributes(password: _pass.text));
-      } catch (_) {
-        await sb.auth.signOut();
-        rethrow;
-      }
+      await sb.auth.updateUser(UserAttributes(password: _pass.text));
       if (mounted) {
         snack(context, t('تم تغيير كلمة السر', 'Password changed'));
         Navigator.of(context).popUntil((r) => r.isFirst);
@@ -4826,17 +4841,19 @@ class RidesScreen extends StatefulWidget {
 class _RidesScreenState extends State<RidesScreen> {
   final _pickup = TextEditingController();
   final _dropoff = TextEditingController();
+  final _km = TextEditingController(text: '10');
   final _price = TextEditingController();
   String _type = 'car';
 
-  bool get _isAgreementRide => _type == 'quarter_truck' || _type == 'jumbo';
+  bool get _isAgreementRide => _type == 'pickup_truck' || _type == 'jumbo_truck';
 
   double _estimatedFare(double km) {
-    const uberBase = 12.0;
+    const uberBaseCar = 12.0;
+    const uberBaseMoto = 8.5;
     const uberPerKmCar = 4.5;
     const uberPerKmMoto = 3.0;
-    if (_type == 'moto') return uberBase * 0.7 + km * (uberPerKmMoto + 2.0);
-    if (_type == 'car') return uberBase + km * (uberPerKmCar + 2.0);
+    if (_type == 'motorcycle') return uberBaseMoto + km * (uberPerKmMoto + 2.0);
+    if (_type == 'car') return uberBaseCar + km * (uberPerKmCar + 2.0);
     return 0;
   }
 
@@ -4849,7 +4866,9 @@ class _RidesScreenState extends State<RidesScreen> {
     super.initState();
     _load();
     _subs.add(sb.from('rides').stream(primaryKey: ['id']).eq('rider_id', (sb.auth.currentUser?.id ?? '')).listen((_) => _load()));
-    _subs.add(sb.from('ride_offers').stream(primaryKey: ['id']).listen((rows) { if (rows.any((o) => _rides.any((r) => '${r['id']}' == '${o['ride_id']}'))) _load(); }));
+    _subs.add(sb.from('ride_offers').stream(primaryKey: ['id']).listen((rows) {
+      if (rows.any((o) => _rides.any((r) => '${r['id']}' == '${o['ride_id']}'))) _load();
+    }));
   }
 
   @override
@@ -4859,6 +4878,7 @@ class _RidesScreenState extends State<RidesScreen> {
     }
     _pickup.dispose();
     _dropoff.dispose();
+    _km.dispose();
     _price.dispose();
     super.dispose();
   }
@@ -4878,22 +4898,36 @@ class _RidesScreenState extends State<RidesScreen> {
   }
 
   Future<void> _create() async {
-    final pr = parseNum(_price.text.trim());
-    if (_pickup.text.trim().isEmpty || _dropoff.text.trim().isEmpty) {
+    final pickup = _pickup.text.trim();
+    final dropoff = _dropoff.text.trim();
+    if (pickup.isEmpty || dropoff.isEmpty) {
       snack(context, t('أدخل نقطة الانطلاق والوجهة', 'Enter pickup and dropoff'), err: true);
       return;
     }
-    if (!_isAgreementRide && (pr == null || pr <= 0)) {
-      snack(context, t('أدخل السعر المقترح', 'Enter a proposed price'), err: true);
+    final kmVal = (parseNum(_km.text.trim()) ?? 0).clamp(0.5, 1000).toDouble();
+    final suggested = _estimatedFare(kmVal);
+    final enteredPrice = parseNum(_price.text.trim());
+    final finalPrice = _isAgreementRide ? (enteredPrice ?? 0) : (enteredPrice ?? suggested);
+
+    if (!_isAgreementRide && finalPrice <= 0) {
+      snack(context, t('تعذر حساب السعر التقديري', 'Unable to calculate fare'), err: true);
       return;
     }
+
     setState(() => _busy = true);
     try {
-      await sb.from('rides').insert({'ride_type': _type, 'pickup': _pickup.text.trim(), 'dropoff': _dropoff.text.trim(), 'agreed_price': _isAgreementRide ? (pr ?? 0) : pr, 'pricing_mode': _isAgreementRide ? 'agreement' : 'uber_plus_2_egp_km'});
+      await sb.from('rides').insert({
+        'ride_type': _type,
+        'pickup': pickup,
+        'dropoff': dropoff,
+        'agreed_price': finalPrice,
+        'pricing_mode': _isAgreementRide ? 'agreement' : 'uber_plus_2_egp_km',
+      });
       _pickup.clear();
       _dropoff.clear();
       _price.clear();
       await _load();
+      if (mounted) snack(context, t('تم إرسال طلب المشوار', 'Ride requested'));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
     } finally {
@@ -4908,9 +4942,9 @@ class _RidesScreenState extends State<RidesScreen> {
       await showDialog<void>(
         context: context,
         builder: (_) => AlertDialog(
-          title: Text(t('رقم التواصل', 'Contact number')),
-          content: SelectableText('${ph ?? '-'}', style: const TextStyle(fontSize: 20)),
-          actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(t('إغلاق', 'Close')))],
+          title: Text(t('بيانات التواصل', 'Contact info')),
+          content: Text('$ph'),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(t('حسناً', 'OK')))],
         ),
       );
     } catch (e) {
@@ -4918,27 +4952,26 @@ class _RidesScreenState extends State<RidesScreen> {
     }
   }
 
-  Future<void> _call(String fn, Map<String, dynamic> params) async {
-    try {
-      await sb.rpc(fn, params: params);
-      await _load();
-    } catch (e) {
-      if (mounted) snack(context, errText(e), err: true);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final kmVal = (parseNum(_km.text.trim()) ?? 10).clamp(0.5, 1000).toDouble();
+    final est = _estimatedFare(kmVal);
+
     return Scaffold(
       appBar: AppBar(title: Text(t('المشاوير', 'Rides'))),
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
           Card(
-            color: Colors.amber.shade100,
+            color: _isAgreementRide ? Colors.amber.shade100 : Theme.of(context).colorScheme.primaryContainer.withOpacity(0.45),
             child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Text(t('تجريبي: السعر بالاتفاق. اقترح سعراً وسيصلك عروض من السائقين، واختر العرض المناسب.', 'Demo: price by agreement. Propose a price, drivers send offers, pick one.')),
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                _isAgreementRide
+                    ? t('ربع نقل / جامبو: التسعير بالاتفاق المباشر بينك وبين السائق.', 'Pickup / Jumbo truck: fare by direct agreement.')
+                    : t('ملاكي / متوسيكل: تسعير أوبر + 2 جنيه لكل كم. التقديري لـ ${kmVal.toStringAsFixed(1)} كم: ${est.toStringAsFixed(0)} ج.م',
+                        'Car / Moto: Uber + 2 EGP/km. Est for ${kmVal.toStringAsFixed(1)} km: ${est.toStringAsFixed(0)} EGP'),
+              ),
             ),
           ),
           Card(
@@ -4950,55 +4983,62 @@ class _RidesScreenState extends State<RidesScreen> {
                   DropdownButtonFormField<String>(
                     value: _type,
                     decoration: InputDecoration(labelText: t('نوع المركبة', 'Vehicle')),
-                    items: ['car', 'motorcycle', 'pickup_truck', 'jumbo_truck'].map((v) => DropdownMenuItem(value: v, child: Text(rideTypeLabel(v)))).toList(),
-                    onChanged: (v) => setState(() => _type = v ?? _type),
+                    items: ['car', 'motorcycle', 'pickup_truck', 'jumbo_truck']
+                        .map((v) => DropdownMenuItem(value: v, child: Text(rideTypeLabel(v))))
+                        .toList(),
+                    onChanged: (v) => setState(() {
+                      _type = v ?? _type;
+                      if (!_isAgreementRide) {
+                        _price.text = _estimatedFare(kmVal).toStringAsFixed(0);
+                      }
+                    }),
                   ),
                   const SizedBox(height: 8),
                   TextField(controller: _pickup, decoration: InputDecoration(labelText: t('نقطة الانطلاق', 'Pickup'))),
                   const SizedBox(height: 8),
                   TextField(controller: _dropoff, decoration: InputDecoration(labelText: t('الوجهة', 'Dropoff'))),
+                  if (!_isAgreementRide) ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _km,
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(labelText: t('المسافة التقريبية (كم)', 'Estimated distance (km)')),
+                    ),
+                  ],
                   const SizedBox(height: 8),
-                  TextField(controller: _price, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر المقترح', 'Proposed price'))),
-                  const SizedBox(height: 8),
-                  FilledButton(onPressed: _busy ? null : _create, child: Text(t('اطلب مشوار', 'Request ride'))),
+                  TextField(
+                    controller: _price,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: _isAgreementRide
+                          ? t('سعر الاتفاق (اختياري)', 'Agreement price (optional)')
+                          : t('السعر المقترح (تقديري: ${est.toStringAsFixed(0)} ج.م)', 'Proposed price (est: ${est.toStringAsFixed(0)} EGP)'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _create,
+                    icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.local_taxi),
+                    label: Text(t('طلب مشوار', 'Request ride')),
+                  ),
                 ],
               ),
             ),
           ),
-          ..._rides.map((r) {
-            final st = '${r['status']}';
-            final offers = ((r['ride_offers'] as List?) ?? []).where((o) => o['status'] != 'rejected').toList();
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${r['pickup']} → ${r['dropoff']}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                    Text('${rideTypeLabel('${r['ride_type']}')} · ${rideStatusLabel(st)} · ${r['agreed_price']} ${t('ج.م', 'EGP')}'),
-                    if (st == 'requested') ...[
-                      const SizedBox(height: 6),
-                      if (offers.isEmpty) Text(t('لا توجد عروض بعد...', 'No offers yet...')),
-                      ...offers.map((o) => ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.local_offer),
-                            title: Text('${(o['profiles'] as Map?)?['name'] ?? ''} — ${o['price']} ${t('ج.م', 'EGP')}'),
-                            trailing: FilledButton(onPressed: () => _call('accept_offer', {'p_offer': o['id']}), child: Text(t('قبول', 'Accept'))),
-                          )),
-                    ],
-                    if (st == 'requested' || st == 'accepted')
-                      TextButton(onPressed: () => _call('set_ride_status', {'p_ride': r['id'], 'p_status': 'cancelled'}), child: Text(t('إلغاء المشوار', 'Cancel ride'))),
-                    if (st == 'accepted' || st == 'on_trip' || st == 'done')
-                      ...offers.where((o) => o['status'] == 'accepted').map((o) => Row(children: [
-                            Expanded(child: Text('${t('السائق', 'Driver')}: ${(o['profiles'] as Map?)?['name'] ?? ''}')),
-                            TextButton(onPressed: () => _showContact('${r['id']}'), child: Text(t('رقم السائق', 'Driver phone'))),
-                          ])),
-                  ],
+          const SizedBox(height: 12),
+          for (final r in _rides) ...[
+            Card(
+              child: ListTile(
+                title: Text('${rideTypeLabel('${r['ride_type'] ?? 'car'}')} • ${r['pickup']} ← ${r['dropoff']}'),
+                subtitle: Text(
+                  '${t('الحالة', 'Status')}: ${r['status']} • '
+                  '${r['pricing_mode'] == 'agreement' ? t('بالاتفاق', 'Agreement') : '${r['agreed_price'] ?? 0} ${t('ج.م', 'EGP')}'}',
                 ),
+                trailing: IconButton(icon: const Icon(Icons.phone_outlined), onPressed: () => _showContact('${r['id']}')),
               ),
-            );
-          }),
+            ),
+          ],
         ],
       ),
     );
@@ -5047,25 +5087,23 @@ class _DriverRidesScreenState extends State<DriverRidesScreen> {
 
   Future<void> _offer(Map<String, dynamic> r) async {
     final c = TextEditingController(text: '${r['agreed_price'] ?? ''}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(t('عرض سعرك', 'Your price offer')),
+        content: TextField(controller: c, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر بالجنيه', 'Price (EGP)'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('إرسال العرض', 'Send offer'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
     try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (_) => AlertDialog(
-          title: Text(t('عرض سعرك', 'Your price offer')),
-          content: TextField(controller: c, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: t('السعر بالجنيه', 'Price (EGP)'))),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(t('إلغاء', 'Cancel'))),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(t('إرسال العرض', 'Send offer'))),
-          ],
-        ),
-      );
-      if (ok != true) return;
       await sb.rpc('make_offer', params: {'p_ride': r['id'], 'p_price': parseNum(c.text.trim()) ?? 0});
       if (mounted) snack(context, t('تم إرسال العرض', 'Offer sent'));
     } catch (e) {
       if (mounted) snack(context, errText(e), err: true);
-    } finally {
-      c.dispose();
     }
   }
 
@@ -5715,29 +5753,3 @@ ThemeData buildTheme() {
     }),
   );
 }
-Future<void> addFriendByPhone(BuildContext context, String phone) async {
-  final clean = phone.trim();
-  if (clean.isEmpty) {
-    snack(context, t('أدخل رقم الهاتف', 'Enter phone number'), err: true);
-    return;
-  }
-  try {
-    final uid = sb.auth.currentUser?.id;
-    if (uid == null) return;
-    final target = await sb.from('profiles').select('id,name').eq('phone', clean).maybeSingle();
-    if (target == null) {
-      if (context.mounted) snack(context, t('لا يوجد مستخدم بهذا الرقم', 'No user found with this phone'), err: true);
-      return;
-    }
-    await sb.from('friendships').upsert({
-      'user_id': uid,
-      'friend_id': target['id'],
-      'status': 'accepted',
-    });
-    if (context.mounted) snack(context, t('تمت إضافة ${target['name'] ?? clean} كصديق', 'Added ${target['name'] ?? clean} as friend'));
-  } catch (e) {
-    if (context.mounted) snack(context, errText(e), err: true);
-  }
-}
-
-
