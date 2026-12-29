@@ -136,7 +136,7 @@ Future<String?> pickAndUpload(BuildContext c, {required bool video, required boo
       : await picker.pickImage(source: src, imageQuality: 75, maxWidth: 1600, maxHeight: 1600);
   if (f == null) return null;
   final fileLen = await f.length();
-  const maxBytes = video ? 35 * 1024 * 1024 : 10 * 1024 * 1024;
+  final maxBytes = video ? 35 * 1024 * 1024 : 10 * 1024 * 1024;
   if (fileLen > maxBytes) {
     if (c.mounted) {
       snack(c, video ? t('حجم الفيديو كبير (الحد 35 ميجا)', 'Video too large (max 35 MB)') : t('حجم الصورة كبير (الحد 10 ميجا)', 'Image too large (max 10 MB)'), err: true);
@@ -3122,8 +3122,6 @@ class _DriverScreenState extends State<DriverScreen> {
   @override
   void dispose() {
     _timer?.cancel();
-    _driverName.dispose();
-    _departureStop.dispose();
     super.dispose();
   }
 
